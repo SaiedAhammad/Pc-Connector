@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import com.pcconnector.app.R
 fun ConnectScreen(
     state: MainUiState,
     onScan: () -> Unit,
+    onScanQr: () -> Unit,
     onManualIpChange: (String) -> Unit,
     onConnectManual: (String) -> Unit,
     onConnectDiscovered: (com.pcconnector.app.core.DiscoveredPc) -> Unit,
@@ -137,6 +139,20 @@ fun ConnectScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+            }
+        }
+
+        // Big one-tap QR Scanner button for effortless pairing
+        if (state.phase != ConnectionPhase.AUTHENTICATED) {
+            Button(
+                onClick = onScanQr,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (state.language == "bn") "QR কোড স্ক্যান করে কানেক্ট করুন" else "Scan QR Code to Connect")
             }
         }
 

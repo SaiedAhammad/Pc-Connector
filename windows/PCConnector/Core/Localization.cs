@@ -8,6 +8,10 @@ public static class Localization
         return key switch
         {
             "app_title" => "PC Connector",
+            "nav_dashboard" => bn ? "ড্যাশবোর্ড" : "Dashboard",
+            "nav_files" => bn ? "ফাইল ও নোট" : "Files & Notes",
+            "nav_tools" => bn ? "অডিও ও টুলস" : "Audio & Tools",
+            "nav_settings" => bn ? "পেয়ারিং ও সেটিংস" : "Pairing & Settings",
             "status_listening" => bn ? "ফোনের সংযোগের অপেক্ষায় (TLS চালু)" : "Waiting for phone (TLS active)",
             "status_connected" => bn ? "সংযুক্ত ও অনুমোদিত:" : "Connected & accepted:",
             "pairing_title" => bn ? "নিরাপত্তা ও পেয়ারিং" : "Security & Pairing",
@@ -24,7 +28,10 @@ public static class Localization
             "send_file" => bn ? "ফাইল পাঠান" : "Send File",
             "paired_devices" => bn ? "পেয়ার করা ফোন" : "Paired Phones",
             "disconnect" => bn ? "বিচ্ছিন্ন করুন" : "Disconnect",
-            "remove" => bn ? "মুছুন" : "Remove",
+            "cancel" => bn ? "বাতিল" : "Cancel",
+            "remove" => bn ? "বাতিল" : "Cancel",
+            "auto_accept" => bn ? "আগে পেয়ার করা ফোন অটো-কানেক্ট হবে (বারবার Accept লাগবে না)" : "Auto-accept already paired phones (no repeated Accept popup)",
+            "show_qr_btn" => bn ? "পেয়ারিং QR ও সেটিংস খুলুন" : "Open Pairing QR & Settings",
             "accept_title" => bn ? "সংযোগের অনুরোধ" : "Connection Request",
             "accept_prompt" => bn ? "এই ফোনটি আপনার ল্যাপটপে সংযুক্ত হতে চায়:" : "This phone wants to connect to your laptop:",
             "accept_btn" => bn ? "Accept (অনুমোদন)" : "Accept",

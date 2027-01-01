@@ -21,6 +21,7 @@ public sealed class AppSettings
     public string PasswordSaltBase64 { get; set; } = "";
     public string PasswordHashBase64 { get; set; } = "";
     public string ReceiveFolder { get; set; } = "";
+    public bool AutoAcceptPairedPhones { get; set; } = true;
     public List<PairedDevice> PairedDevices { get; set; } = new();
 }
 

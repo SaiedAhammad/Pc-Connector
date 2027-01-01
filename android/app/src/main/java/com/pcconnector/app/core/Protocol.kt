@@ -72,6 +72,17 @@ object Protocol {
     const val TYPE_GUEST_LINK_INFO: Byte = 0x49
     const val TYPE_GUEST_LINK_REVOKE: Byte = 0x4A
 
+    // PC Audio, Remote Screen, System Stats, Gamepad & Graphics Tablet (Items 11-15)
+    const val TYPE_SYS_STATS_REQ: Byte = 0x50
+    const val TYPE_SYS_STATS_RES: Byte = 0x51
+    const val TYPE_SCREEN_CONTROL: Byte = 0x52
+    const val TYPE_SCREEN_FRAME: Byte = 0x53
+    const val TYPE_SCREEN_TOUCH: Byte = 0x54
+    const val TYPE_AUDIO_CONTROL: Byte = 0x55
+    const val TYPE_AUDIO_PCM: Byte = 0x56
+    const val TYPE_GAMEPAD_STATE: Byte = 0x57
+    const val TYPE_TABLET_POINTER: Byte = 0x58
+
     data class Frame(val type: Byte, val payload: ByteArray) {
         fun asJson(): JSONObject = if (payload.isEmpty()) {
             JSONObject()

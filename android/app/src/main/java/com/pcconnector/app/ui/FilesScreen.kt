@@ -1,10 +1,7 @@
 package com.pcconnector.app.ui
 
-import android.net.Uri
 import android.os.Build
 import android.view.HapticFeedbackConstants
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +59,7 @@ import kotlin.math.roundToInt
 @Composable
 fun FilesScreen(
     state: MainUiState,
-    onStageFile: (Uri) -> Unit,
+    onPickFiles: () -> Unit,
     onRemoveStaged: (String) -> Unit,
     onSendFileNow: (StagedFile) -> Unit,
     onBubblePreview: (StagedFile, String, Float) -> Unit,
@@ -74,12 +71,6 @@ fun FilesScreen(
     onCreateGuestLink: (PcFileEntry) -> Unit,
     onRevokeGuestLink: () -> Unit
 ) {
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        uris.forEach { onStageFile(it) }
-    }
-
     var noteText by remember { mutableStateOf("") }
 
     if (state.phase != ConnectionPhase.AUTHENTICATED) {
@@ -123,7 +114,7 @@ fun FilesScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
-                Button(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                Button(onClick = onPickFiles) {
                     Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.add_file))

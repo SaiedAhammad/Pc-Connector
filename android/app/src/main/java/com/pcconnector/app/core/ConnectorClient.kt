@@ -69,6 +69,17 @@ sealed class ConnectionEvent {
     data class GuestLinkUpdated(val ok: Boolean, val token: String, val url: String, val fileName: String, val expiresAtMs: Long, val message: String = "") : ConnectionEvent()
     data class ErrorMessage(val message: String) : ConnectionEvent()
     data class TransferUpdated(val item: TransferItem) : ConnectionEvent()
+    data class SysStatsLoaded(
+        val cpuPercent: Double,
+        val ramUsedGb: Double,
+        val ramTotalGb: Double,
+        val diskFreeGb: Double,
+        val diskTotalGb: Double,
+        val osVersion: String,
+        val audioStreaming: Boolean,
+        val screenStreaming: Boolean
+    ) : ConnectionEvent()
+    data class ScreenFrameReceived(val jpegBytes: ByteArray) : ConnectionEvent()
 }
 
 class ConnectorClient(
@@ -78,6 +89,7 @@ class ConnectorClient(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
+    private val audioPlayer = AudioPlayerEngine()
 
     private var socket: SSLSocket? = null
     private var input: DataInputStream? = null
@@ -520,9 +532,110 @@ class ConnectorClient(
         }
     }
 
+    fun requestSysStats() {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_SYS_STATS_REQ, JSONObject())
+        }
+    }
+
+    fun setScreenStreaming(enabled: Boolean, maxWidth: Int = 960, fps: Int = 8) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_SCREEN_CONTROL,
+                JSONObject().apply {
+                    put("enabled", enabled)
+                    put("maxWidth", maxWidth)
+                    put("fps", fps)
+                }
+            )
+        }
+    }
+
+    fun sendScreenTouch(normX: Float, normY: Float, action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_SCREEN_TOUCH,
+                JSONObject().apply {
+                    put("x", normX.toDouble())
+                    put("y", normY.toDouble())
+                    put("action", action)
+                }
+            )
+        }
+    }
+
+    fun setAudioStreaming(enabled: Boolean) {
+        if (!isAuthenticated) return
+        if (enabled) audioPlayer.start() else audioPlayer.stop()
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_AUDIO_CONTROL,
+                JSONObject().apply { put("enabled", enabled) }
+            )
+        }
+    }
+
+    fun sendGamepadState(
+        lx: Double = 0.0,
+        ly: Double = 0.0,
+        up: Boolean = false,
+        down: Boolean = false,
+        left: Boolean = false,
+        right: Boolean = false,
+        a: Boolean = false,
+        b: Boolean = false,
+        x: Boolean = false,
+        y: Boolean = false,
+        l1: Boolean = false,
+        r1: Boolean = false,
+        start: Boolean = false,
+        select: Boolean = false
+    ) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_GAMEPAD_STATE,
+                JSONObject().apply {
+                    put("lx", lx)
+                    put("ly", ly)
+                    put("up", up)
+                    put("down", down)
+                    put("left", left)
+                    put("right", right)
+                    put("a", a)
+                    put("b", b)
+                    put("x", x)
+                    put("y", y)
+                    put("l1", l1)
+                    put("r1", r1)
+                    put("start", start)
+                    put("select", select)
+                }
+            )
+        }
+    }
+
+    fun sendTabletPointer(normX: Float, normY: Float, action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_TABLET_POINTER,
+                JSONObject().apply {
+                    put("x", normX.toDouble())
+                    put("y", normY.toDouble())
+                    put("action", action)
+                }
+            )
+        }
+    }
+
     fun disconnect(silent: Boolean = false) {
         val wasConnected = socket != null
         isAuthenticated = false
+        audioPlayer.stop()
         pingJob?.cancel()
         readJob?.cancel()
         try {
@@ -715,6 +828,32 @@ class ConnectorClient(
 
             Protocol.TYPE_FILE_COMPLETE -> {
                 handleIncomingComplete(frame.asJson())
+            }
+
+            Protocol.TYPE_SYS_STATS_RES -> {
+                val j = frame.asJson()
+                onEvent(
+                    ConnectionEvent.SysStatsLoaded(
+                        cpuPercent = j.optDouble("cpuPercent", 0.0),
+                        ramUsedGb = j.optDouble("ramUsedGb", 0.0),
+                        ramTotalGb = j.optDouble("ramTotalGb", 0.0),
+                        diskFreeGb = j.optDouble("diskFreeGb", 0.0),
+                        diskTotalGb = j.optDouble("diskTotalGb", 0.0),
+                        osVersion = j.optString("osVersion", ""),
+                        audioStreaming = j.optBoolean("audioStreaming", false),
+                        screenStreaming = j.optBoolean("screenStreaming", false)
+                    )
+                )
+            }
+
+            Protocol.TYPE_SCREEN_FRAME -> {
+                if (frame.payload.isNotEmpty()) {
+                    onEvent(ConnectionEvent.ScreenFrameReceived(frame.payload))
+                }
+            }
+
+            Protocol.TYPE_AUDIO_PCM -> {
+                audioPlayer.writePcm(frame.payload)
             }
         }
     }

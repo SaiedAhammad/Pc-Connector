@@ -20,6 +20,8 @@ public static class InputInjector
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
 
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
@@ -76,6 +78,29 @@ public static class InputInjector
                         dx = (int)Math.Round(dx),
                         dy = (int)Math.Round(dy),
                         dwFlags = MOUSEEVENTF_MOVE
+                    }
+                }
+            }
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void MoveMouseAbsolute(double normX, double normY)
+    {
+        int absX = (int)Math.Round(Math.Clamp(normX, 0.0, 1.0) * 65535.0);
+        int absY = (int)Math.Round(Math.Clamp(normY, 0.0, 1.0) * 65535.0);
+        var inputs = new[]
+        {
+            new INPUT
+            {
+                type = INPUT_MOUSE,
+                U = new InputUnion
+                {
+                    mi = new MOUSEINPUT
+                    {
+                        dx = absX,
+                        dy = absY,
+                        dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
                     }
                 }
             }

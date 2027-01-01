@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PCConnector.Core;
 using Localization = PCConnector.Core.Localization;
@@ -19,18 +21,30 @@ public partial class MainWindow : Window
     private readonly GuestShareServer _guestServer;
     private readonly ConnectorServer _server;
     private readonly BubbleDropOverlayWindow _bubbleOverlay;
+    private readonly DispatcherTimer _statsTimer;
+    private int _activeNav = 0;
+
+    public string CancelButtonLabel => Localization.Get(_store.Settings.Language, "cancel");
 
     public MainWindow()
     {
         InitializeComponent();
+        DataContext = this;
 
         _store = new PairedDeviceStore();
+        if (_store.Settings.Theme is not ("light" or "dark" or "blue"))
+        {
+            _store.Settings.Theme = "blue";
+            _store.Save();
+        }
+
         _cert = new TlsCertificateManager(_store.DataDirectory);
         _discovery = new DiscoveryServer(_store, _cert);
         _guestServer = new GuestShareServer();
         _server = new ConnectorServer(_store, _cert, _guestServer);
         _bubbleOverlay = new BubbleDropOverlayWindow();
 
+        AutoAcceptCheck.IsChecked = _store.Settings.AutoAcceptPairedPhones;
         App.ApplyTheme(_store.Settings.Theme);
         ApplyLocalization();
 
@@ -52,10 +66,20 @@ public partial class MainWindow : Window
             RefreshPairedDevices();
             RefreshPairingVisuals();
         });
+        _server.OnToolsStateChanged = () => Dispatcher.Invoke(UpdateToolsStatus);
 
         RefreshPairingVisuals();
         RefreshPairedDevices();
         UpdateStatus("");
+        UpdateToolsStatus();
+
+        // Start on Pairing & Settings when no phone is paired yet; otherwise clean Dashboard
+        SelectNav(_store.Settings.PairedDevices.Count == 0 ? 3 : 0);
+
+        _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _statsTimer.Tick += (_, _) => UpdateStatsDisplay();
+        _statsTimer.Start();
+        UpdateStatsDisplay();
 
         _discovery.Start();
         _guestServer.Start();
@@ -63,10 +87,45 @@ public partial class MainWindow : Window
         Closed += MainWindow_Closed;
     }
 
+    private void SelectNav(int index)
+    {
+        _activeNav = index;
+        DashboardView.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FilesView.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+        ToolsView.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+        var accent = (Brush)Application.Current.Resources["AccentBrush"];
+        var accentText = (Brush)Application.Current.Resources["AccentTextBrush"];
+        var textPrimary = (Brush)Application.Current.Resources["TextPrimaryBrush"];
+
+        var buttons = new[] { NavDashboardBtn, NavFilesBtn, NavToolsBtn, NavSettingsBtn };
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            bool active = i == index;
+            buttons[i].Background = active ? accent : Brushes.Transparent;
+            buttons[i].Foreground = active ? accentText : textPrimary;
+        }
+    }
+
+    private void NavDashboardBtn_Click(object sender, RoutedEventArgs e) => SelectNav(0);
+    private void NavFilesBtn_Click(object sender, RoutedEventArgs e) => SelectNav(1);
+    private void NavToolsBtn_Click(object sender, RoutedEventArgs e) => SelectNav(2);
+    private void NavSettingsBtn_Click(object sender, RoutedEventArgs e) => SelectNav(3);
+
     private void ApplyLocalization()
     {
         string l = _store.Settings.Language;
+        bool bn = l == "bn";
         Title = Localization.Get(l, "app_title");
+
+        NavDashboardBtn.Content = Localization.Get(l, "nav_dashboard");
+        NavFilesBtn.Content = Localization.Get(l, "nav_files");
+        NavToolsBtn.Content = Localization.Get(l, "nav_tools");
+        NavSettingsBtn.Content = Localization.Get(l, "nav_settings");
+
+        DashboardHeading.Text = Localization.Get(l, "nav_dashboard");
+        ToolsHeading.Text = Localization.Get(l, "nav_tools");
         PairingTitle.Text = Localization.Get(l, "pairing_title");
         PinLabel.Text = Localization.Get(l, "pin_label");
         NewPinBtn.Content = Localization.Get(l, "new_pin");
@@ -76,6 +135,10 @@ public partial class MainWindow : Window
         FingerprintLabel.Text = Localization.Get(l, "fingerprint_label");
         IpsLabel.Text = Localization.Get(l, "ips_label");
         PairedDevicesTitle.Text = Localization.Get(l, "paired_devices");
+        NoPairedText.Text = bn ? "এখনো কোনো ফোন পেয়ার করা নেই।" : "No phones paired yet.";
+        QuickShowQrBtn.Content = Localization.Get(l, "show_qr_btn");
+        AutoAcceptText.Text = Localization.Get(l, "auto_accept");
+
         DropZoneText.Text = Localization.Get(l, "drop_zone");
         SendFileBtn.Content = Localization.Get(l, "send_file");
         OpenFolderBtn.Content = Localization.Get(l, "open_folder");
@@ -84,8 +147,36 @@ public partial class MainWindow : Window
         FilesTitle.Text = Localization.Get(l, "files_title");
         NotesTitle.Text = Localization.Get(l, "notes_title");
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
-        UpdateBtn.Content = l == "bn" ? "আপডেট চেক" : "Check Update";
+        UpdateBtn.Content = bn ? "আপডেট চেক" : "Check Update";
+        ThemeBtn.Content = _store.Settings.Theme switch
+        {
+            "light" => bn ? "সাদা" : "Light",
+            "dark" => bn ? "কালো" : "Black",
+            _ => bn ? "নীল" : "Blue"
+        };
+
+        RefreshPairedDevices();
         UpdateStatus(_server.ConnectedDeviceName);
+        SelectNav(_activeNav);
+    }
+
+    private void UpdateStatsDisplay()
+    {
+        var s = SystemStatsProvider.ReadSnapshot();
+        StatCpuText.Text = $"{s.CpuPercent:0.0}%";
+        StatRamText.Text = $"{s.RamUsedGb:0.0} / {s.RamTotalGb:0.0} GB";
+        StatDiskText.Text = $"{s.DiskFreeGb:0.0} GB free";
+    }
+
+    private void UpdateToolsStatus()
+    {
+        bool bn = _store.Settings.Language == "bn";
+        AudioStreamStatusText.Text = _server.IsAudioStreaming
+            ? (bn ? "PC অডিও স্ট্রিম (WASAPI): চালু আছে ●" : "PC Audio Stream (WASAPI): Active ●")
+            : (bn ? "PC অডিও স্ট্রিম (WASAPI): বন্ধ" : "PC Audio Stream (WASAPI): Standby");
+        ScreenStreamStatusText.Text = _server.IsScreenStreaming
+            ? (bn ? "লাইভ রিমোট স্ক্রিন: চালু আছে ●" : "Live Remote Screen: Active ●")
+            : (bn ? "লাইভ রিমোট স্ক্রিন: বন্ধ" : "Live Remote Screen: Standby");
     }
 
     private void RefreshPairingVisuals()
@@ -93,7 +184,9 @@ public partial class MainWindow : Window
         PinText.Text = _server.CurrentPin;
         FingerprintText.Text = _cert.FingerprintSha256;
         var ips = DiscoveryServer.GetLocalIPv4Addresses();
-        IpsText.Text = ips.Count > 0 ? string.Join("  ·  ", ips) : "No active LAN IP found";
+        string ipStr = ips.Count > 0 ? string.Join("  ·  ", ips) : "No active LAN IP found";
+        IpsText.Text = ipStr;
+        HeroIpsText.Text = ipStr;
 
         string qrJson = _server.BuildQrPayloadJson();
         using var gen = new QRCodeGenerator();
@@ -110,22 +203,32 @@ public partial class MainWindow : Window
 
     private void RefreshPairedDevices()
     {
+        var list = _store.Settings.PairedDevices.ToList();
         PairedDevicesList.ItemsSource = null;
-        PairedDevicesList.ItemsSource = _store.Settings.PairedDevices.ToList();
+        PairedDevicesList.ItemsSource = list;
+        NoPairedText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateStatus(string deviceName)
     {
         string l = _store.Settings.Language;
+        bool bn = l == "bn";
         if (string.IsNullOrWhiteSpace(deviceName))
         {
             StatusText.Text = Localization.Get(l, "status_listening");
+            HeroConnectionTitle.Text = bn ? "ফোনের সংযোগের অপেক্ষায়…" : "Waiting for phone connection…";
             DisconnectBtn.Visibility = Visibility.Collapsed;
         }
         else
         {
             StatusText.Text = $"{Localization.Get(l, "status_connected")} {deviceName}";
+            HeroConnectionTitle.Text = bn ? $"সংযুক্ত: {deviceName}" : $"Connected: {deviceName}";
             DisconnectBtn.Visibility = Visibility.Visible;
+            // Tuck pairing/QR away cleanly into Settings when connected!
+            if (_activeNav == 3)
+            {
+                SelectNav(0);
+            }
         }
     }
 
@@ -145,6 +248,13 @@ public partial class MainWindow : Window
             tcs.SetResult(result == MessageBoxResult.Yes);
         });
         return tcs.Task;
+    }
+
+    private void AutoAcceptCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_store == null) return;
+        _store.Settings.AutoAcceptPairedPhones = AutoAcceptCheck.IsChecked == true;
+        _store.Save();
     }
 
     private void NewPinBtn_Click(object sender, RoutedEventArgs e)
@@ -174,9 +284,15 @@ public partial class MainWindow : Window
 
     private void ThemeBtn_Click(object sender, RoutedEventArgs e)
     {
-        _store.Settings.Theme = _store.Settings.Theme == "dark" ? "light" : "dark";
+        _store.Settings.Theme = _store.Settings.Theme switch
+        {
+            "blue" => "dark",
+            "dark" => "light",
+            _ => "blue"
+        };
         _store.Save();
         App.ApplyTheme(_store.Settings.Theme);
+        ApplyLocalization();
     }
 
     private async void UpdateBtn_Click(object sender, RoutedEventArgs e)
@@ -274,15 +390,28 @@ public partial class MainWindow : Window
 
         using var gen = new QRCodeGenerator();
         using var data = gen.CreateQrCode(entry.Url, QRCodeGenerator.ECCLevel.Q);
-        var pngBytes = new PngByteQRCode(data).GetGraphic(6);
+        var pngBytes = new PngByteQRCode(data).GetGraphic(5);
         using var ms = new MemoryStream(pngBytes);
         var bmp = new BitmapImage();
         bmp.BeginInit();
         bmp.CacheOption = BitmapCacheOption.OnLoad;
         bmp.StreamSource = ms;
         bmp.EndInit();
-        QrImage.Source = bmp;
+        GuestQrImage.Source = bmp;
+        GuestQrImage.Visibility = Visibility.Visible;
     }
+
+    private void OpenVddBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest") { UseShellExecute = true });
+
+    private void OpenObsBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://obsproject.com/download") { UseShellExecute = true });
+
+    private void OpenVigemBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://github.com/nefarius/ViGEmBus/releases/latest") { UseShellExecute = true });
+
+    private void OpenVbCableBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
@@ -295,6 +424,7 @@ public partial class MainWindow : Window
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
+            SelectNav(1);
             foreach (var path in files.Where(File.Exists))
             {
                 _ = _server.SendFileToPhoneAsync(path);
@@ -304,6 +434,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        _statsTimer.Stop();
         _bubbleOverlay.Close();
         _discovery.Dispose();
         _guestServer.Dispose();

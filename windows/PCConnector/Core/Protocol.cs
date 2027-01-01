@@ -70,6 +70,17 @@ public static class Protocol
     public const byte TypeGuestLinkInfo = 0x49;
     public const byte TypeGuestLinkRevoke = 0x4A;
 
+    // PC Audio, Remote Screen, System Stats, Gamepad & Graphics Tablet (Items 11-15)
+    public const byte TypeSysStatsReq = 0x50;
+    public const byte TypeSysStatsRes = 0x51;
+    public const byte TypeScreenControl = 0x52;
+    public const byte TypeScreenFrame = 0x53;
+    public const byte TypeScreenTouch = 0x54;
+    public const byte TypeAudioControl = 0x55;
+    public const byte TypeAudioPcm = 0x56;
+    public const byte TypeGamepadState = 0x57;
+    public const byte TypeTabletPointer = 0x58;
+
     public readonly record struct Frame(byte Type, byte[] Payload)
     {
         public JsonDocument AsJson()

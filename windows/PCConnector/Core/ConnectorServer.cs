@@ -28,6 +28,8 @@ public sealed class ConnectorServer : IDisposable
     private readonly PairedDeviceStore _store;
     private readonly TlsCertificateManager _cert;
     private readonly GuestShareServer _guestServer;
+    private readonly ScreenStreamer _screenStreamer;
+    private readonly AudioStreamer _audioStreamer;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
 
@@ -43,6 +45,8 @@ public sealed class ConnectorServer : IDisposable
     public string CurrentPin { get; private set; } = GeneratePin();
     public string ConnectedDeviceName { get; private set; } = "";
     public bool IsClientAuthenticated => _authenticated && _activeStream != null;
+    public bool IsAudioStreaming => _audioStreamer.IsRunning;
+    public bool IsScreenStreaming => _screenStreamer.IsRunning;
 
     public Func<string, string, string, Task<bool>>? OnConnectionApprovalRequested { get; set; }
     public Action<string>? OnStatusChanged { get; set; }
@@ -53,12 +57,15 @@ public sealed class ConnectorServer : IDisposable
     public Action<string>? OnBubbleCommit { get; set; }
     public Action<string>? OnBubbleCancel { get; set; }
     public Action? OnPairedDevicesChanged { get; set; }
+    public Action? OnToolsStateChanged { get; set; }
 
     public ConnectorServer(PairedDeviceStore store, TlsCertificateManager cert, GuestShareServer guestServer)
     {
         _store = store;
         _cert = cert;
         _guestServer = guestServer;
+        _screenStreamer = new ScreenStreamer(SendScreenFrameAsync);
+        _audioStreamer = new AudioStreamer(SendAudioPcmAsync);
     }
 
     public void RegeneratePin()
@@ -266,8 +273,8 @@ public sealed class ConnectorServer : IDisposable
                             break;
                         }
 
-                        bool accepted = true;
-                        if (OnConnectionApprovalRequested != null)
+                        bool accepted = _store.Settings.AutoAcceptPairedPhones;
+                        if (!accepted && OnConnectionApprovalRequested != null)
                         {
                             accepted = await OnConnectionApprovalRequested(deviceName, remoteIp, deviceId);
                         }
@@ -536,6 +543,103 @@ public sealed class ConnectorServer : IDisposable
                         _guestServer.RevokeShare(token);
                         break;
                     }
+
+                    case Protocol.TypeSysStatsReq:
+                    {
+                        var snap = SystemStatsProvider.ReadSnapshot();
+                        await WriteJsonLockedAsync(ssl, Protocol.TypeSysStatsRes, new
+                        {
+                            cpuPercent = snap.CpuPercent,
+                            ramUsedGb = snap.RamUsedGb,
+                            ramTotalGb = snap.RamTotalGb,
+                            diskFreeGb = snap.DiskFreeGb,
+                            diskTotalGb = snap.DiskTotalGb,
+                            osVersion = snap.OsVersion,
+                            machineName = snap.MachineName,
+                            uptimeSeconds = snap.UptimeSeconds,
+                            audioStreaming = _audioStreamer.IsRunning,
+                            screenStreaming = _screenStreamer.IsRunning
+                        }, ct);
+                        break;
+                    }
+
+                    case Protocol.TypeScreenControl:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        bool enabled = doc.RootElement.TryGetProperty("enabled", out var en) && en.GetBoolean();
+                        int maxWidth = doc.RootElement.TryGetProperty("maxWidth", out var mw) ? mw.GetInt32() : 960;
+                        int fps = doc.RootElement.TryGetProperty("fps", out var f) ? f.GetInt32() : 8;
+                        if (enabled)
+                            _screenStreamer.Start(Math.Clamp(maxWidth, 480, 1280), 55, Math.Clamp(fps, 2, 15));
+                        else
+                            _screenStreamer.Stop();
+                        OnToolsStateChanged?.Invoke();
+                        break;
+                    }
+
+                    case Protocol.TypeScreenTouch:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        double x = r.TryGetProperty("x", out var px) ? px.GetDouble() : 0.5;
+                        double y = r.TryGetProperty("y", out var py) ? py.GetDouble() : 0.5;
+                        string action = r.TryGetProperty("action", out var pa) ? pa.GetString() ?? "move" : "move";
+                        InputInjector.MoveMouseAbsolute(x, y);
+                        if (action is "click" or "down" or "up" or "double")
+                            InputInjector.MouseButton("left", action, false);
+                        else if (action == "right")
+                            InputInjector.MouseButton("right", "click", false);
+                        break;
+                    }
+
+                    case Protocol.TypeAudioControl:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        bool enabled = doc.RootElement.TryGetProperty("enabled", out var en) && en.GetBoolean();
+                        if (enabled)
+                            _audioStreamer.Start();
+                        else
+                            _audioStreamer.Stop();
+                        OnToolsStateChanged?.Invoke();
+                        break;
+                    }
+
+                    case Protocol.TypeGamepadState:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        GamepadMapper.ApplyState(
+                            lx: r.TryGetProperty("lx", out var plx) ? plx.GetDouble() : 0,
+                            ly: r.TryGetProperty("ly", out var ply) ? ply.GetDouble() : 0,
+                            up: r.TryGetProperty("up", out var pup) && pup.GetBoolean(),
+                            down: r.TryGetProperty("down", out var pdn) && pdn.GetBoolean(),
+                            left: r.TryGetProperty("left", out var plt) && plt.GetBoolean(),
+                            right: r.TryGetProperty("right", out var prt) && prt.GetBoolean(),
+                            a: r.TryGetProperty("a", out var pa) && pa.GetBoolean(),
+                            b: r.TryGetProperty("b", out var pb) && pb.GetBoolean(),
+                            x: r.TryGetProperty("x", out var px) && px.GetBoolean(),
+                            y: r.TryGetProperty("y", out var py) && py.GetBoolean(),
+                            l1: r.TryGetProperty("l1", out var pl1) && pl1.GetBoolean(),
+                            r1: r.TryGetProperty("r1", out var pr1) && pr1.GetBoolean(),
+                            start: r.TryGetProperty("start", out var pst) && pst.GetBoolean(),
+                            select: r.TryGetProperty("select", out var psl) && psl.GetBoolean());
+                        break;
+                    }
+
+                    case Protocol.TypeTabletPointer:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        double x = r.TryGetProperty("x", out var px) ? px.GetDouble() : 0.5;
+                        double y = r.TryGetProperty("y", out var py) ? py.GetDouble() : 0.5;
+                        string action = r.TryGetProperty("action", out var pa) ? pa.GetString() ?? "move" : "move";
+                        InputInjector.MoveMouseAbsolute(x, y);
+                        if (action == "down")
+                            InputInjector.MouseButton("left", "down", false);
+                        else if (action == "up")
+                            InputInjector.MouseButton("left", "up", false);
+                        break;
+                    }
                 }
             }
         }
@@ -753,12 +857,54 @@ public sealed class ConnectorServer : IDisposable
     public void DisconnectActiveClient()
     {
         _authenticated = false;
+        _screenStreamer.Stop();
+        _audioStreamer.Stop();
+        GamepadMapper.ReleaseAll();
         try { _activeStream?.Dispose(); } catch { }
         try { _activeClient?.Dispose(); } catch { }
         _activeStream = null;
         _activeClient = null;
         ConnectedDeviceName = "";
+        OnToolsStateChanged?.Invoke();
         OnStatusChanged?.Invoke("");
+    }
+
+    private async Task SendScreenFrameAsync(byte[] jpegBytes)
+    {
+        var ssl = _activeStream;
+        if (!_authenticated || ssl == null || jpegBytes.Length == 0) return;
+        await _writeLock.WaitAsync();
+        try
+        {
+            await Protocol.WriteFrameAsync(ssl, Protocol.TypeScreenFrame, jpegBytes, CancellationToken.None);
+        }
+        catch
+        {
+            _screenStreamer.Stop();
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private async Task SendAudioPcmAsync(byte[] pcmBytes)
+    {
+        var ssl = _activeStream;
+        if (!_authenticated || ssl == null || pcmBytes.Length == 0) return;
+        await _writeLock.WaitAsync();
+        try
+        {
+            await Protocol.WriteFrameAsync(ssl, Protocol.TypeAudioPcm, pcmBytes, CancellationToken.None);
+        }
+        catch
+        {
+            _audioStreamer.Stop();
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private async Task WriteJsonLockedAsync(SslStream ssl, byte type, object obj, CancellationToken ct)

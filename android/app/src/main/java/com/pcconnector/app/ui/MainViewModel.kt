@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pcconnector.app.core.ConnectionEvent
+import com.pcconnector.app.core.ConnectionKeepAliveService
 import com.pcconnector.app.core.ConnectorClient
 import com.pcconnector.app.core.DiscoveredPc
 import com.pcconnector.app.core.DiscoveryClient
@@ -56,7 +57,7 @@ data class MainUiState(
     val leftHandedMouse: Boolean = false,
     val pointerSensitivity: Float = 1.5f,
     val language: String = "bn",
-    val themeMode: String = "system",
+    val themeMode: String = "blue",
     val stagedFiles: List<StagedFile> = emptyList(),
     val transfers: List<TransferItem> = emptyList(),
     val pcPath: String = "",
@@ -71,6 +72,14 @@ data class MainUiState(
     val checkingUpdate: Boolean = false,
     val updateCheckedOnce: Boolean = false,
     val updateInfo: UpdateInfo? = null,
+    // Items 11-15 Live State
+    val pcCpuPercent: Double = 0.0,
+    val pcRamUsedGb: Double = 0.0,
+    val pcRamTotalGb: Double = 0.0,
+    val pcDiskFreeGb: Double = 0.0,
+    val audioStreaming: Boolean = false,
+    val screenStreaming: Boolean = false,
+    val screenFrameBytes: ByteArray? = null,
     val activeTab: Int = 0
 )
 
@@ -79,6 +88,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val discovery = DiscoveryClient(application)
     val client = ConnectorClient(application, store, ::handleConnectionEvent)
 
+    // Keep reconnecting automatically until user explicitly clicks Disconnect
+    private var userManuallyDisconnected = false
+    private var pendingQrAutoPin: String = ""
+
     private val _state = MutableStateFlow(
         MainUiState(
             manualIp = store.lastManualIp,
@@ -86,15 +99,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             leftHandedMouse = store.leftHandedMouse,
             pointerSensitivity = store.pointerSensitivity,
             language = store.language,
-            themeMode = store.themeMode,
+            themeMode = if (store.themeMode == "system") "blue" else store.themeMode,
             customShortcuts = store.getCustomShortcuts()
         )
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
-        scanNetwork()
+        scanNetwork(autoConnectIfTrusted = true)
         checkForUpdates(notifyIfFound = true)
+    }
+
+    fun tryAutoReconnectIfNeeded() {
+        if (userManuallyDisconnected) return
+        if (_state.value.phase != ConnectionPhase.DISCONNECTED) return
+        val lastTrusted = store.getTrustedPcs().lastOrNull() ?: return
+        connectToTrusted(lastTrusted)
     }
 
     fun checkForUpdates(notifyIfFound: Boolean = false) {
@@ -131,16 +151,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(manualIp = ip, errorMessage = "") }
     }
 
-    fun scanNetwork() {
+    fun scanNetwork(autoConnectIfTrusted: Boolean = false) {
         if (_state.value.isScanning) return
         _state.update { it.copy(isScanning = true, errorMessage = "") }
         viewModelScope.launch {
             val found = discovery.discover(store.deviceId, store.deviceName)
             _state.update { it.copy(isScanning = false, discoveredPcs = found) }
+
+            if (autoConnectIfTrusted && !userManuallyDisconnected && _state.value.phase == ConnectionPhase.DISCONNECTED) {
+                val trustedIds = store.getTrustedPcs().map { it.pcId }.toSet()
+                val match = found.firstOrNull { it.pcId in trustedIds }
+                if (match != null) {
+                    connectToDiscovered(match)
+                }
+            }
+        }
+    }
+
+    fun connectFromQrScan(qrRaw: String) {
+        try {
+            val qr = JSONObject(qrRaw.trim())
+            val ips = qr.optJSONArray("ips")
+            val ip = if (ips != null && ips.length() > 0) ips.optString(0) else qr.optString("ip", "")
+            val port = qr.optInt("tlsPort", Protocol.TLS_PORT)
+            val pin = qr.optString("pin", "")
+            val fp = qr.optString("fingerprint", "")
+            val pcId = qr.optString("pcId", "")
+            val pcName = qr.optString("pcName", ip)
+
+            if (ip.isBlank()) {
+                _state.update { it.copy(errorMessage = "QR code does not contain a valid PC IP.") }
+                return
+            }
+
+            userManuallyDisconnected = false
+            pendingQrAutoPin = pin
+            store.lastManualIp = ip
+            _state.update {
+                it.copy(
+                    phase = ConnectionPhase.CONNECTING,
+                    manualIp = ip,
+                    activePcId = pcId,
+                    activePcName = pcName,
+                    activeIp = ip,
+                    activeFingerprint = fp,
+                    errorMessage = "",
+                    statusMessage = ""
+                )
+            }
+            client.connect(ip, port, expectedFingerprint = fp.ifBlank { null })
+        } catch (_: Exception) {
+            _state.update { it.copy(errorMessage = "Invalid QR code format.") }
         }
     }
 
     fun connectToDiscovered(pc: DiscoveredPc) {
+        userManuallyDisconnected = false
+        pendingQrAutoPin = ""
         val trusted = store.getTrustedPcById(pc.pcId)
         _state.update {
             it.copy(
@@ -160,6 +227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun connectToManualIp(ipRaw: String) {
         val ip = ipRaw.trim()
         if (ip.isBlank()) return
+        userManuallyDisconnected = false
+        pendingQrAutoPin = ""
         store.lastManualIp = ip
         val trusted = store.getTrustedPcByIp(ip)
         _state.update {
@@ -175,6 +244,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectToTrusted(pc: TrustedPc) {
+        userManuallyDisconnected = false
+        pendingQrAutoPin = ""
         _state.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTING,
@@ -210,6 +281,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect() {
+        userManuallyDisconnected = true
+        pendingQrAutoPin = ""
+        ConnectionKeepAliveService.stop(getApplication())
         client.disconnect(silent = false)
     }
 
@@ -294,10 +368,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearError() {
-        _state.update { it.copy(errorMessage = "") }
-    }
-
     fun addCustomShortcut(label: String, keys: List<String>) {
         val updated = _state.value.customShortcuts + (label to keys)
         store.saveCustomShortcuts(updated)
@@ -333,6 +403,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         client.sendPowerAction(action, confirmed = true)
     }
 
+    fun toggleAudioStream(enabled: Boolean) {
+        _state.update { it.copy(audioStreaming = enabled) }
+        client.setAudioStreaming(enabled)
+    }
+
+    fun toggleScreenStream(enabled: Boolean) {
+        _state.update { it.copy(screenStreaming = enabled, screenFrameBytes = if (enabled) it.screenFrameBytes else null) }
+        client.setScreenStreaming(enabled)
+    }
+
+    fun refreshSysStats() {
+        client.requestSysStats()
+    }
+
     private fun handleConnectionEvent(event: ConnectionEvent) {
         when (event) {
             is ConnectionEvent.TlsConnected -> {
@@ -345,6 +429,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         phase = if (event.paired) ConnectionPhase.WAITING_ACCEPT else ConnectionPhase.NEEDS_PAIRING,
                         errorMessage = ""
                     )
+                }
+                // Auto-submit pairing PIN immediately when connecting via QR scan!
+                if (!event.paired && pendingQrAutoPin.isNotBlank()) {
+                    val pinToSend = pendingQrAutoPin
+                    pendingQrAutoPin = ""
+                    client.sendPairRequest(pinToSend, "", "qr")
                 }
             }
 
@@ -382,13 +472,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = "Connected"
                     )
                 }
+                ConnectionKeepAliveService.start(
+                    getApplication(),
+                    event.pcName,
+                    isBangla = _state.value.language == "bn"
+                )
                 client.requestPcFiles("")
+                client.requestSysStats()
             }
 
             is ConnectionEvent.Rejected -> {
+                ConnectionKeepAliveService.stop(getApplication())
                 _state.update {
                     it.copy(
                         phase = ConnectionPhase.DISCONNECTED,
+                        audioStreaming = false,
+                        screenStreaming = false,
                         errorMessage = "Laptop rejected connection (${event.reason})"
                     )
                 }
@@ -396,10 +495,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ConnectionEvent.Disconnected -> {
+                ConnectionKeepAliveService.stop(getApplication())
                 _state.update {
                     it.copy(
                         phase = ConnectionPhase.DISCONNECTED,
                         statusMessage = "",
+                        audioStreaming = false,
+                        screenStreaming = false,
+                        screenFrameBytes = null,
                         errorMessage = if (event.message == "Disconnected") "" else event.message
                     )
                 }
@@ -448,10 +551,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     st.copy(transfers = updated.take(30))
                 }
             }
+
+            is ConnectionEvent.SysStatsLoaded -> {
+                _state.update {
+                    it.copy(
+                        pcCpuPercent = event.cpuPercent,
+                        pcRamUsedGb = event.ramUsedGb,
+                        pcRamTotalGb = event.ramTotalGb,
+                        pcDiskFreeGb = event.diskFreeGb,
+                        audioStreaming = event.audioStreaming,
+                        screenStreaming = event.screenStreaming
+                    )
+                }
+            }
+
+            is ConnectionEvent.ScreenFrameReceived -> {
+                _state.update { it.copy(screenFrameBytes = event.jpegBytes) }
+            }
         }
     }
 
     override fun onCleared() {
+        ConnectionKeepAliveService.stop(getApplication())
         client.disconnect(silent = true)
         super.onCleared()
     }

@@ -313,7 +313,7 @@ fun RemoteScreen(
                         OutlinedButton(onClick = { client.sendKeyCombo(keys) }) {
                             Text("$label (${keys.joinToString("+")})")
                         }
-                        TextButton(onClick = { onRemoveCustomShortcut(idx) }) { Text("×") }
+                        TextButton(onClick = { onRemoveCustomShortcut(idx) }) { Text(if (bn) "বাতিল" else "Cancel") }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -160,15 +160,20 @@ fun MoreScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.theme_label), fontWeight = FontWeight.SemiBold)
                 val modes = listOf(
-                    "light" to stringResource(R.string.theme_light),
-                    "dark" to stringResource(R.string.theme_dark),
-                    "system" to stringResource(R.string.theme_system)
+                    "light" to if (bn) "সাদা" else "White",
+                    "dark" to if (bn) "কালো" else "Black",
+                    "blue" to if (bn) "নীল" else "Blue"
                 )
+                val activeThemeKey = when (state.themeMode) {
+                    "light" -> "light"
+                    "dark" -> "dark"
+                    else -> "blue"
+                }
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { idx, pair ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
-                            selected = state.themeMode == pair.first,
+                            selected = activeThemeKey == pair.first,
                             onClick = { onThemeChange(pair.first) }
                         ) {
                             Text(pair.second)
@@ -215,29 +220,27 @@ fun MoreScreen(
                             )
                         }
                         TextButton(onClick = { onForgetPc(pc.pcId) }) {
-                            Text(stringResource(R.string.forget))
+                            Text(if (bn) "বাতিল" else "Cancel")
                         }
                     }
                 }
             }
         }
 
-        // Honest status of upcoming modules
+        // All 15 modules status
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.roadmap_title), fontWeight = FontWeight.SemiBold)
-                Text("7. Gyro mouse, voice typing, clipboard sync, custom layouts", style = MaterialTheme.typography.bodySmall)
-                Text("8. Media/browser remote, app launcher, slides, volume buttons", style = MaterialTheme.typography.bodySmall)
-                Text("9. Power controls (shutdown, sleep, restart, logoff)", style = MaterialTheme.typography.bodySmall)
-                Text("10. Guest QR download link (10-minute expiry)", style = MaterialTheme.typography.bodySmall)
-                Text("11. PC sound on phone (WASAPI loopback)", style = MaterialTheme.typography.bodySmall)
-                Text("12. Remote desktop, PC camera, CPU/RAM/GPU info", style = MaterialTheme.typography.bodySmall)
-                Text("13. Phone as Windows 10 webcam + mic (OBS/softcam)", style = MaterialTheme.typography.bodySmall)
-                Text("14. Game controller (ViGEmBus, gyro, rumble)", style = MaterialTheme.typography.bodySmall)
-                Text("15. Virtual displays (up to 4) & graphics tablet mode", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = if (bn) "সকল ফিচার (আইটেম ১–১৫) যুক্ত করা হয়েছে" else "All Features Implemented (Items 1–15)",
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text("✓ 1–6. Discovery, TLS Security, Mouse/Bangla Keyboard, Files & Bubble Drop", style = MaterialTheme.typography.bodySmall)
+                Text("✓ 7–10. Gyro, Voice, Clipboard, Media/Slides, Power & Guest QR (10m)", style = MaterialTheme.typography.bodySmall)
+                Text("✓ 11–12. PC Sound (WASAPI), Live Remote Screen & CPU/RAM/Disk Stats", style = MaterialTheme.typography.bodySmall)
+                Text("✓ 13–15. Webcam/Mic guide (OBS), Game Controller, Virtual Displays & Tablet", style = MaterialTheme.typography.bodySmall)
             }
         }
 

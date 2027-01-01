@@ -9,12 +9,18 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
@@ -22,18 +28,27 @@ import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.pcconnector.app.ui.ConnectScreen
 import com.pcconnector.app.ui.ConnectionPhase
 import com.pcconnector.app.ui.FilesScreen
@@ -41,11 +56,26 @@ import com.pcconnector.app.ui.InputScreen
 import com.pcconnector.app.ui.MainViewModel
 import com.pcconnector.app.ui.MoreScreen
 import com.pcconnector.app.ui.RemoteScreen
+import com.pcconnector.app.ui.ToolsScreen
 import com.pcconnector.app.ui.theme.PcConnectorTheme
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+
+    // Launched directly on MainActivity so localized Context never breaks ActivityResultRegistry!
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri -> viewModel.stageFile(uri, fromShare = false) }
+    }
+
+    private val qrScannerLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (!contents.isNullOrBlank()) {
+            viewModel.connectFromQrScan(contents)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.state.collectAsState()
+            var showToolsSubTab by remember { mutableStateOf(false) }
 
             val localizedContext = remember(state.language) {
                 val locale = Locale(state.language)
@@ -68,7 +99,12 @@ class MainActivity : ComponentActivity() {
                 createConfigurationContext(config)
             }
 
-            CompositionLocalProvider(LocalContext provides localizedContext) {
+            // Explicitly keep ActivityResultRegistry & BackPressedDispatcher intact under localizedContext
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalActivityResultRegistryOwner provides this@MainActivity,
+                LocalOnBackPressedDispatcherOwner provides this@MainActivity
+            ) {
                 PcConnectorTheme(themeMode = state.themeMode) {
                     Scaffold(
                         bottomBar = {
@@ -110,7 +146,8 @@ class MainActivity : ComponentActivity() {
                             when (state.activeTab) {
                                 0 -> ConnectScreen(
                                     state = state,
-                                    onScan = viewModel::scanNetwork,
+                                    onScan = { viewModel.scanNetwork(autoConnectIfTrusted = false) },
+                                    onScanQr = ::launchQrScanner,
                                     onManualIpChange = viewModel::updateManualIp,
                                     onConnectManual = viewModel::connectToManualIp,
                                     onConnectDiscovered = viewModel::connectToDiscovered,
@@ -128,7 +165,9 @@ class MainActivity : ComponentActivity() {
 
                                 2 -> FilesScreen(
                                     state = state,
-                                    onStageFile = { uri -> viewModel.stageFile(uri, fromShare = false) },
+                                    onPickFiles = {
+                                        runCatching { filePickerLauncher.launch(arrayOf("*/*")) }
+                                    },
                                     onRemoveStaged = viewModel::removeStagedFile,
                                     onSendFileNow = { file -> viewModel.sendStagedFile(file, "manual") },
                                     onBubblePreview = viewModel::sendBubblePreview,
@@ -141,13 +180,50 @@ class MainActivity : ComponentActivity() {
                                     onRevokeGuestLink = viewModel::revokeGuestLink
                                 )
 
-                                3 -> RemoteScreen(
-                                    state = state,
-                                    client = viewModel.client,
-                                    onAddCustomShortcut = viewModel::addCustomShortcut,
-                                    onRemoveCustomShortcut = viewModel::removeCustomShortcut,
-                                    onPowerConfirmed = viewModel::sendPowerConfirmed
-                                )
+                                3 -> Column(modifier = Modifier.fillMaxSize()) {
+                                    val bn = state.language == "bn"
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!showToolsSubTab) {
+                                            Button(onClick = { showToolsSubTab = false }, modifier = Modifier.weight(1f)) {
+                                                Text(if (bn) "রিমোট ও পাওয়ার" else "Remote & Power")
+                                            }
+                                            OutlinedButton(onClick = { showToolsSubTab = true }, modifier = Modifier.weight(1f)) {
+                                                Text(if (bn) "অডিও/স্ক্রিন/গেম" else "Audio/Screen/Game")
+                                            }
+                                        } else {
+                                            OutlinedButton(onClick = { showToolsSubTab = false }, modifier = Modifier.weight(1f)) {
+                                                Text(if (bn) "রিমোট ও পাওয়ার" else "Remote & Power")
+                                            }
+                                            Button(onClick = { showToolsSubTab = true }, modifier = Modifier.weight(1f)) {
+                                                Text(if (bn) "অডিও/স্ক্রিন/গেম" else "Audio/Screen/Game")
+                                            }
+                                        }
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (!showToolsSubTab) {
+                                            RemoteScreen(
+                                                state = state,
+                                                client = viewModel.client,
+                                                onAddCustomShortcut = viewModel::addCustomShortcut,
+                                                onRemoveCustomShortcut = viewModel::removeCustomShortcut,
+                                                onPowerConfirmed = viewModel::sendPowerConfirmed
+                                            )
+                                        } else {
+                                            ToolsScreen(
+                                                state = state,
+                                                client = viewModel.client,
+                                                onToggleAudio = viewModel::toggleAudioStream,
+                                                onToggleScreen = viewModel::toggleScreenStream,
+                                                onRefreshStats = viewModel::refreshSysStats
+                                            )
+                                        }
+                                    }
+                                }
 
                                 else -> MoreScreen(
                                     state = state,
@@ -162,6 +238,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.tryAutoReconnectIfNeeded()
+    }
+
+    private fun launchQrScanner() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt(
+                if (viewModel.state.value.language == "bn")
+                    "ল্যাপটপের QR কোডের ওপর ক্যামেরা ধরুন"
+                else
+                    "Point camera at the QR code on your PC"
+            )
+            setBeepEnabled(true)
+            setOrientationLocked(true)
+        }
+        runCatching { qrScannerLauncher.launch(options) }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
