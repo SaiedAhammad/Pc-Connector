@@ -30,6 +30,9 @@ public static class Localization
             "accept_btn" => bn ? "Accept (অনুমোদন)" : "Accept",
             "reject_btn" => bn ? "Reject (বাতিল)" : "Reject",
             "copy_qr" => bn ? "QR JSON কপি করুন" : "Copy QR JSON",
+            "send_clipboard" => bn ? "ক্লিপবোর্ড ফোনে পাঠান" : "Send Clipboard to Phone",
+            "guest_share" => bn ? "গেস্ট QR লিংক (১০ মিনিট)" : "Guest QR Link (10 min)",
+            "guest_revoke" => bn ? "লিংক বন্ধ করুন" : "Revoke Link",
             "bubble_incoming" => bn ? "Bubble Drop আসছে…" : "Incoming Bubble Drop…",
             "bubble_release" => bn ? "ফোনে ছেড়ে দিলেই সেভ হবে" : "Release on phone to drop",
             _ => key

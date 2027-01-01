@@ -65,6 +65,8 @@ sealed class ConnectionEvent {
     data class Disconnected(val message: String) : ConnectionEvent()
     data class PcFilesLoaded(val path: String, val entries: List<PcFileEntry>) : ConnectionEvent()
     data class NoteReceived(val text: String) : ConnectionEvent()
+    data class ClipboardReceived(val text: String) : ConnectionEvent()
+    data class GuestLinkUpdated(val ok: Boolean, val token: String, val url: String, val fileName: String, val expiresAtMs: Long, val message: String = "") : ConnectionEvent()
     data class ErrorMessage(val message: String) : ConnectionEvent()
     data class TransferUpdated(val item: TransferItem) : ConnectionEvent()
 }
@@ -437,6 +439,87 @@ class ConnectorClient(
         }
     }
 
+    fun sendClipboard(text: String) {
+        if (!isAuthenticated || text.isEmpty()) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_CLIPBOARD_SYNC,
+                JSONObject().apply {
+                    put("text", text)
+                    put("source", "phone")
+                }
+            )
+        }
+    }
+
+    fun sendMediaAction(action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_MEDIA_ACTION, JSONObject().apply { put("action", action) })
+        }
+    }
+
+    fun sendVolumeDelta(delta: Int) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_VOLUME_DELTA, JSONObject().apply { put("delta", delta) })
+        }
+    }
+
+    fun sendSlideAction(action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_SLIDE_ACTION, JSONObject().apply { put("action", action) })
+        }
+    }
+
+    fun launchApp(target: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_APP_LAUNCH, JSONObject().apply { put("target", target) })
+        }
+    }
+
+    fun appSwitch(action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_APP_SWITCH, JSONObject().apply { put("action", action) })
+        }
+    }
+
+    fun sendPowerAction(action: String, confirmed: Boolean) {
+        if (!isAuthenticated || !confirmed) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_POWER_ACTION,
+                JSONObject().apply {
+                    put("action", action)
+                    put("confirmed", true)
+                }
+            )
+        }
+    }
+
+    fun createGuestLink(fullPath: String, minutes: Int = 10) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_GUEST_LINK_CREATE,
+                JSONObject().apply {
+                    put("path", fullPath)
+                    put("minutes", minutes)
+                }
+            )
+        }
+    }
+
+    fun revokeGuestLink(token: String) {
+        if (!isAuthenticated || token.isBlank()) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_GUEST_LINK_REVOKE, JSONObject().apply { put("token", token) })
+        }
+    }
+
     fun disconnect(silent: Boolean = false) {
         val wasConnected = socket != null
         isAuthenticated = false
@@ -598,6 +681,28 @@ class ConnectorClient(
                 if (text.isNotBlank()) {
                     onEvent(ConnectionEvent.NoteReceived(text))
                 }
+            }
+
+            Protocol.TYPE_CLIPBOARD_SYNC -> {
+                val json = frame.asJson()
+                val text = json.optString("text", "")
+                if (text.isNotEmpty()) {
+                    onEvent(ConnectionEvent.ClipboardReceived(text))
+                }
+            }
+
+            Protocol.TYPE_GUEST_LINK_INFO -> {
+                val json = frame.asJson()
+                onEvent(
+                    ConnectionEvent.GuestLinkUpdated(
+                        ok = json.optBoolean("ok", false),
+                        token = json.optString("token", ""),
+                        url = json.optString("url", ""),
+                        fileName = json.optString("fileName", ""),
+                        expiresAtMs = json.optLong("expiresAtMs", 0L),
+                        message = json.optString("message", "")
+                    )
+                )
             }
 
             Protocol.TYPE_FILE_OFFER -> {

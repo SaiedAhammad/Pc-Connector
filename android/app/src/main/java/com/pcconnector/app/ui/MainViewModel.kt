@@ -60,6 +60,12 @@ data class MainUiState(
     val pcPath: String = "",
     val pcFiles: List<PcFileEntry> = emptyList(),
     val receivedNotes: List<String> = emptyList(),
+    val lastPcClipboard: String = "",
+    val customShortcuts: List<Pair<String, List<String>>> = emptyList(),
+    val guestLinkUrl: String = "",
+    val guestLinkFileName: String = "",
+    val guestLinkToken: String = "",
+    val guestLinkExpiresAtMs: Long = 0L,
     val activeTab: Int = 0
 )
 
@@ -75,7 +81,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             leftHandedMouse = store.leftHandedMouse,
             pointerSensitivity = store.pointerSensitivity,
             language = store.language,
-            themeMode = store.themeMode
+            themeMode = store.themeMode,
+            customShortcuts = store.getCustomShortcuts()
         )
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
@@ -263,6 +270,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(errorMessage = "") }
     }
 
+    fun addCustomShortcut(label: String, keys: List<String>) {
+        val updated = _state.value.customShortcuts + (label to keys)
+        store.saveCustomShortcuts(updated)
+        _state.update { it.copy(customShortcuts = updated) }
+    }
+
+    fun removeCustomShortcut(index: Int) {
+        val current = _state.value.customShortcuts.toMutableList()
+        if (index in current.indices) {
+            current.removeAt(index)
+            store.saveCustomShortcuts(current)
+            _state.update { it.copy(customShortcuts = current) }
+        }
+    }
+
+    fun createGuestLinkForPcFile(entry: PcFileEntry) {
+        if (!entry.isDir) {
+            client.createGuestLink(entry.fullPath, 10)
+        }
+    }
+
+    fun revokeGuestLink() {
+        val tok = _state.value.guestLinkToken
+        if (tok.isNotBlank()) {
+            client.revokeGuestLink(tok)
+        }
+        _state.update {
+            it.copy(guestLinkUrl = "", guestLinkFileName = "", guestLinkToken = "", guestLinkExpiresAtMs = 0L)
+        }
+    }
+
+    fun sendPowerConfirmed(action: String) {
+        client.sendPowerAction(action, confirmed = true)
+    }
+
     private fun handleConnectionEvent(event: ConnectionEvent) {
         when (event) {
             is ConnectionEvent.TlsConnected -> {
@@ -341,6 +383,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             is ConnectionEvent.NoteReceived -> {
                 _state.update { it.copy(receivedNotes = listOf(event.text) + it.receivedNotes) }
+            }
+
+            is ConnectionEvent.ClipboardReceived -> {
+                _state.update { it.copy(lastPcClipboard = event.text) }
+            }
+
+            is ConnectionEvent.GuestLinkUpdated -> {
+                if (event.ok) {
+                    _state.update {
+                        it.copy(
+                            guestLinkUrl = event.url,
+                            guestLinkFileName = event.fileName,
+                            guestLinkToken = event.token,
+                            guestLinkExpiresAtMs = event.expiresAtMs,
+                            errorMessage = ""
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(errorMessage = event.message.ifBlank { "Could not create guest link" }) }
+                }
             }
 
             is ConnectionEvent.ErrorMessage -> {

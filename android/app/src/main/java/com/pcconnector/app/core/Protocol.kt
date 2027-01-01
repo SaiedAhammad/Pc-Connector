@@ -55,6 +55,23 @@ object Protocol {
     const val TYPE_PC_FILES_LIST_RES: Byte = 0x2A
     const val TYPE_PC_FILE_PULL_REQ: Byte = 0x2B
 
+    // Media, Browser, Apps, Slides & Volume (Item 8)
+    const val TYPE_MEDIA_ACTION: Byte = 0x30
+    const val TYPE_VOLUME_DELTA: Byte = 0x31
+    const val TYPE_SLIDE_ACTION: Byte = 0x33
+    const val TYPE_APP_LIST_REQ: Byte = 0x34
+    const val TYPE_APP_LIST_RES: Byte = 0x35
+    const val TYPE_APP_LAUNCH: Byte = 0x36
+    const val TYPE_APP_SWITCH: Byte = 0x37
+
+    // Power Controls (Item 9)
+    const val TYPE_POWER_ACTION: Byte = 0x40
+
+    // Guest QR Download Link (Item 10)
+    const val TYPE_GUEST_LINK_CREATE: Byte = 0x48
+    const val TYPE_GUEST_LINK_INFO: Byte = 0x49
+    const val TYPE_GUEST_LINK_REVOKE: Byte = 0x4A
+
     data class Frame(val type: Byte, val payload: ByteArray) {
         fun asJson(): JSONObject = if (payload.isEmpty()) {
             JSONObject()

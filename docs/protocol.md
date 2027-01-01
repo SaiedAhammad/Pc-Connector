@@ -89,9 +89,14 @@ Byte 8..N : Payload        = UTF-8 JSON object OR structured binary chunk
 ### E. Reserved Packet Types for Items 8–15 (All require `AUTHENTICATED`)
 | Code Range | Module |
 | --- | --- |
-| `0x30`–`0x3F` | Item 8: Media (`MEDIA_PLAY_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREV`, `VOLUME_DELTA`, `VOLUME_SET`, `SLIDE_NEXT`, `SLIDE_PREV`, `APP_LIST`, `APP_SWITCH`, `APP_LAUNCH`, `BROWSER_ACTION`) |
-| `0x40`–`0x43` | Item 9: Power (`POWER_ACTION`: `shutdown|sleep|restart|logoff` with explicit `confirmed: true`) |
-| `0x48`–`0x4B` | Item 10: Guest QR link (`GUEST_LINK_CREATE`, `GUEST_LINK_INFO`, `GUEST_LINK_REVOKE`) — 10-minute TTL |
+| `0x30` | `MEDIA_ACTION` | Phone → PC | `{ "action": "play_pause|next|prev|stop|mute|seek_back|seek_forward|fullscreen|space" }` |
+| `0x31` | `VOLUME_DELTA` | Phone → PC | `{ "delta": 1 | -1 }` (supports phone hardware volume buttons) |
+| `0x33` | `SLIDE_ACTION` | Phone → PC | `{ "action": "next|prev|start|end|blank" }` |
+| `0x34`–`0x35` | `APP_LIST_REQ/RES` | Both | Enumerate launchable apps (YouTube, Netflix, VLC, Spotify, etc.) |
+| `0x36` | `APP_LAUNCH` | Phone → PC | `{ "target": "youtube|netflix|vlc|spotify|chrome|edge|notepad|explorer|calc|browser" }` |
+| `0x37` | `APP_SWITCH` | Phone → PC | `{ "action": "alt_tab|task_view|show_desktop|close_window|prev_tab|next_tab|new_tab|close_tab|back|forward|refresh" }` |
+| `0x40` | `POWER_ACTION` | Phone → PC | `{ "action": "shutdown|sleep|restart|logoff", "confirmed": true }` |
+| `0x48`–`0x4A` | `GUEST_LINK_CREATE/INFO/REVOKE` | Both | Zero-admin TCP HTTP server on port `45823`, 10-minute random 128-bit token expiry |
 | `0x50`–`0x55` | Item 11: WASAPI Loopback Audio (`AUDIO_START`, `AUDIO_STOP`, `AUDIO_FORMAT`, `AUDIO_OUTPUT_MODE`: `phone|bluetooth|pc`) |
 | `0x60`–`0x67` | Item 12: Remote Desktop, PC Webcam view, CPU/RAM/GPU stats |
 | `0x70`–`0x79` | Item 13: Phone-as-Webcam + Mic (controls: focus, exposure, WB, zoom, brightness, saturation, rotate/flip/mirror, overlay text/image/video; output on Windows 10 via OBS Virtual Camera / DirectShow `softcam`) |

@@ -135,10 +135,16 @@
                                    FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
                             <Button x:Name="SendFileBtn" Content="Send File" Click="SendFileBtn_Click"
-                                    Padding="16,7" Margin="0,0,10,0" Background="{DynamicResource AccentBrush}" Foreground="White" BorderThickness="0"/>
+                                    Padding="14,7" Margin="0,0,8,0" Background="{DynamicResource AccentBrush}" Foreground="White" BorderThickness="0"/>
                             <Button x:Name="OpenFolderBtn" Content="Open Folder" Click="OpenFolderBtn_Click"
-                                    Padding="16,7" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                                    Padding="14,7" Margin="0,0,8,0" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                            <Button x:Name="SendClipboardBtn" Content="Send Clipboard" Click="SendClipboardBtn_Click"
+                                    Padding="14,7" Margin="0,0,8,0" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                            <Button x:Name="GuestShareBtn" Content="Guest QR (10m)" Click="GuestShareBtn_Click"
+                                    Padding="14,7" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
                         </StackPanel>
+                        <TextBlock x:Name="GuestLinkText" Text="" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource SuccessBrush}" HorizontalAlignment="Center" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
 

@@ -27,6 +27,7 @@ public sealed class ConnectorServer : IDisposable
 {
     private readonly PairedDeviceStore _store;
     private readonly TlsCertificateManager _cert;
+    private readonly GuestShareServer _guestServer;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
 
@@ -46,16 +47,18 @@ public sealed class ConnectorServer : IDisposable
     public Func<string, string, string, Task<bool>>? OnConnectionApprovalRequested { get; set; }
     public Action<string>? OnStatusChanged { get; set; }
     public Action<string>? OnNoteReceived { get; set; }
+    public Action<string>? OnClipboardReceived { get; set; }
     public Action<string, string, long, string>? OnFileTransferUpdated { get; set; }
     public Action<BubblePreviewInfo>? OnBubblePreview { get; set; }
     public Action<string>? OnBubbleCommit { get; set; }
     public Action<string>? OnBubbleCancel { get; set; }
     public Action? OnPairedDevicesChanged { get; set; }
 
-    public ConnectorServer(PairedDeviceStore store, TlsCertificateManager cert)
+    public ConnectorServer(PairedDeviceStore store, TlsCertificateManager cert, GuestShareServer guestServer)
     {
         _store = store;
         _cert = cert;
+        _guestServer = guestServer;
     }
 
     public void RegeneratePin()
@@ -430,6 +433,109 @@ public sealed class ConnectorServer : IDisposable
                         }
                         break;
                     }
+
+                    case Protocol.TypeClipboardSync:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                        if (!string.IsNullOrEmpty(text))
+                            OnClipboardReceived?.Invoke(text);
+                        break;
+                    }
+
+                    case Protocol.TypeMediaAction:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                        SystemControl.HandleMediaAction(action);
+                        break;
+                    }
+
+                    case Protocol.TypeVolumeDelta:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        int delta = doc.RootElement.TryGetProperty("delta", out var d) ? d.GetInt32() : 1;
+                        SystemControl.HandleVolumeDelta(delta);
+                        break;
+                    }
+
+                    case Protocol.TypeSlideAction:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                        SystemControl.HandleSlideAction(action);
+                        break;
+                    }
+
+                    case Protocol.TypeAppListReq:
+                    {
+                        var apps = SystemControl.GetLaunchableApps()
+                            .Select(a => new { id = a.Id, name = a.Name, target = a.Target })
+                            .ToList();
+                        await WriteJsonLockedAsync(ssl, Protocol.TypeAppListRes, new { apps }, ct);
+                        break;
+                    }
+
+                    case Protocol.TypeAppLaunch:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string target = doc.RootElement.TryGetProperty("target", out var tg) ? tg.GetString() ?? "" : "";
+                        SystemControl.LaunchApp(target);
+                        break;
+                    }
+
+                    case Protocol.TypeAppSwitch:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                        SystemControl.HandleAppSwitch(action);
+                        break;
+                    }
+
+                    case Protocol.TypePowerAction:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+                        bool confirmed = doc.RootElement.TryGetProperty("confirmed", out var c) && c.GetBoolean();
+                        SystemControl.ExecutePowerAction(action, confirmed);
+                        break;
+                    }
+
+                    case Protocol.TypeGuestLinkCreate:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string path = doc.RootElement.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+                        int minutes = doc.RootElement.TryGetProperty("minutes", out var m) ? m.GetInt32() : 10;
+                        var entry = _guestServer.CreateShare(path, minutes);
+                        if (entry != null)
+                        {
+                            await WriteJsonLockedAsync(ssl, Protocol.TypeGuestLinkInfo, new
+                            {
+                                ok = true,
+                                token = entry.Token,
+                                url = entry.Url,
+                                fileName = entry.FileName,
+                                expiresAtMs = new DateTimeOffset(entry.ExpiresAtUtc).ToUnixTimeMilliseconds()
+                            }, ct);
+                        }
+                        else
+                        {
+                            await WriteJsonLockedAsync(ssl, Protocol.TypeGuestLinkInfo, new
+                            {
+                                ok = false,
+                                message = "File not found on laptop."
+                            }, ct);
+                        }
+                        break;
+                    }
+
+                    case Protocol.TypeGuestLinkRevoke:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string token = doc.RootElement.TryGetProperty("token", out var tok) ? tok.GetString() ?? "" : "";
+                        _guestServer.RevokeShare(token);
+                        break;
+                    }
                 }
             }
         }
@@ -630,6 +736,17 @@ public sealed class ConnectorServer : IDisposable
             noteId = Guid.NewGuid().ToString(),
             text = text.Trim(),
             createdAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        }, CancellationToken.None);
+    }
+
+    public async Task SendClipboardToPhoneAsync(string text)
+    {
+        var ssl = _activeStream;
+        if (!_authenticated || ssl == null || string.IsNullOrEmpty(text)) return;
+        await WriteJsonLockedAsync(ssl, Protocol.TypeClipboardSync, new
+        {
+            text,
+            source = "pc"
         }, CancellationToken.None);
     }
 

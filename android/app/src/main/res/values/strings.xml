@@ -3,6 +3,7 @@
     <string name="tab_connect">Connect</string>
     <string name="tab_input">Input</string>
     <string name="tab_files">Files</string>
+    <string name="tab_remote">Remote</string>
     <string name="tab_more">More</string>
 
     <string name="scan_pcs">Scan Network</string>

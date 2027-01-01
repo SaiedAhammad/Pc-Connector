@@ -70,7 +70,9 @@ fun FilesScreen(
     onBubbleCancel: (StagedFile) -> Unit,
     onSendNote: (String) -> Unit,
     onRefreshPcFiles: () -> Unit,
-    onPullPcFile: (PcFileEntry) -> Unit
+    onPullPcFile: (PcFileEntry) -> Unit,
+    onCreateGuestLink: (PcFileEntry) -> Unit,
+    onRevokeGuestLink: () -> Unit
 ) {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -254,6 +256,28 @@ fun FilesScreen(
                 Text(stringResource(R.string.refresh))
             }
         }
+        if (state.guestLinkUrl.isNotBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (state.language == "bn") "গেস্ট লিংক (১০ মিনিট মেয়াদি)" else "Guest Link (10-min expiry)",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "${state.guestLinkFileName}\n${state.guestLinkUrl}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    OutlinedButton(onClick = onRevokeGuestLink) {
+                        Text(if (state.language == "bn") "লিংক বন্ধ করুন" else "Revoke Link")
+                    }
+                }
+            }
+        }
         state.pcFiles.forEach { entry ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -278,6 +302,12 @@ fun FilesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                    if (!entry.isDir) {
+                        OutlinedButton(onClick = { onCreateGuestLink(entry) }) {
+                            Text("QR")
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
                     }
                     OutlinedButton(onClick = { onPullPcFile(entry) }) {
                         Text(if (entry.isDir) "Open" else "Get")

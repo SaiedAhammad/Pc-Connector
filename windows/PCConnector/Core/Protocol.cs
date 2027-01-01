@@ -13,6 +13,7 @@ public static class Protocol
 
     public const int DiscoveryPort = 45820;
     public const int TlsPort = 45821;
+    public const int GuestHttpPort = 45823;
     public const int MaxFrameSize = 16 * 1024 * 1024;
     public const int FileChunkSize = 64 * 1024;
     public const int TransferIdLen = 36;
@@ -29,7 +30,7 @@ public static class Protocol
     public const byte TypeDisconnect = 0x09;
     public const byte TypeError = 0x0A;
 
-    // Input Control
+    // Input Control & Clipboard (Items 4 & 7)
     public const byte TypeMouseMove = 0x10;
     public const byte TypeMouseButton = 0x11;
     public const byte TypeMouseScroll = 0x12;
@@ -38,7 +39,7 @@ public static class Protocol
     public const byte TypeKeyEvent = 0x15;
     public const byte TypeClipboardSync = 0x16;
 
-    // File Transfer, Notes & Bubble Drop
+    // File Transfer, Notes & Bubble Drop (Items 5 & 6)
     public const byte TypeFileOffer = 0x20;
     public const byte TypeFileOfferAck = 0x21;
     public const byte TypeFileChunk = 0x22;
@@ -51,6 +52,23 @@ public static class Protocol
     public const byte TypePcFilesListReq = 0x29;
     public const byte TypePcFilesListRes = 0x2A;
     public const byte TypePcFilePullReq = 0x2B;
+
+    // Media, Browser, Apps, Slides & Volume (Item 8)
+    public const byte TypeMediaAction = 0x30;
+    public const byte TypeVolumeDelta = 0x31;
+    public const byte TypeSlideAction = 0x33;
+    public const byte TypeAppListReq = 0x34;
+    public const byte TypeAppListRes = 0x35;
+    public const byte TypeAppLaunch = 0x36;
+    public const byte TypeAppSwitch = 0x37;
+
+    // Power Controls (Item 9)
+    public const byte TypePowerAction = 0x40;
+
+    // Guest QR Download Link (Item 10)
+    public const byte TypeGuestLinkCreate = 0x48;
+    public const byte TypeGuestLinkInfo = 0x49;
+    public const byte TypeGuestLinkRevoke = 0x4A;
 
     public readonly record struct Frame(byte Type, byte[] Payload)
     {

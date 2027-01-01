@@ -3,6 +3,7 @@
     <string name="tab_connect">সংযোগ</string>
     <string name="tab_input">মাউস</string>
     <string name="tab_files">ফাইল</string>
+    <string name="tab_remote">রিমোট</string>
     <string name="tab_more">আরও</string>
 
     <string name="scan_pcs">নেটওয়ার্ক স্ক্যান</string>

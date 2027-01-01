@@ -39,8 +39,10 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 ; Allow PC Connector UDP discovery (45820) and TLS control/files (45821) through Windows 10 Firewall
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector Discovery (UDP 45820)"" dir=in action=allow protocol=UDP localport=45820"; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector TLS (TCP 45821)"" dir=in action=allow protocol=TCP localport=45821"; Flags: runhidden waituntilterminated
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector Guest Share (TCP 45823)"" dir=in action=allow protocol=TCP localport=45823"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Discovery (UDP 45820)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector TLS (TCP 45821)"""; Flags: runhidden waituntilterminated
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Guest Share (TCP 45823)"""; Flags: runhidden waituntilterminated

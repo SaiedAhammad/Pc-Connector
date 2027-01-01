@@ -97,6 +97,52 @@ class SecurityStore(context: Context) {
         persistTrustedPcs(filtered)
     }
 
+    fun getCustomShortcuts(): List<Pair<String, List<String>>> {
+        val raw = prefs.getString("custom_shortcuts", null)
+        if (raw.isNullOrBlank()) {
+            return listOf(
+                "Copy" to listOf("CTRL", "C"),
+                "Paste" to listOf("CTRL", "V"),
+                "Undo" to listOf("CTRL", "Z"),
+                "Select All" to listOf("CTRL", "A")
+            )
+        }
+        val arr = try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val out = mutableListOf<Pair<String, List<String>>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val label = o.optString("label")
+            val keysArr = o.optJSONArray("keys") ?: continue
+            val keys = mutableListOf<String>()
+            for (j in 0 until keysArr.length()) {
+                keys.add(keysArr.optString(j))
+            }
+            if (label.isNotBlank() && keys.isNotEmpty()) {
+                out.add(label to keys)
+            }
+        }
+        return out
+    }
+
+    fun saveCustomShortcuts(items: List<Pair<String, List<String>>>) {
+        val arr = JSONArray()
+        for ((label, keys) in items) {
+            val keysArr = JSONArray()
+            keys.forEach { keysArr.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("label", label)
+                    put("keys", keysArr)
+                }
+            )
+        }
+        prefs.edit().putString("custom_shortcuts", arr.toString()).apply()
+    }
+
     private fun persistTrustedPcs(list: List<TrustedPc>) {
         val arr = JSONArray()
         for (pc in list) {

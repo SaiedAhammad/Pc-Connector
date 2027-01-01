@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private readonly PairedDeviceStore _store;
     private readonly TlsCertificateManager _cert;
     private readonly DiscoveryServer _discovery;
+    private readonly GuestShareServer _guestServer;
     private readonly ConnectorServer _server;
     private readonly BubbleDropOverlayWindow _bubbleOverlay;
 
@@ -26,7 +27,8 @@ public partial class MainWindow : Window
         _store = new PairedDeviceStore();
         _cert = new TlsCertificateManager(_store.DataDirectory);
         _discovery = new DiscoveryServer(_store, _cert);
-        _server = new ConnectorServer(_store, _cert);
+        _guestServer = new GuestShareServer();
+        _server = new ConnectorServer(_store, _cert, _guestServer);
         _bubbleOverlay = new BubbleDropOverlayWindow();
 
         App.ApplyTheme(_store.Settings.Theme);
@@ -35,6 +37,11 @@ public partial class MainWindow : Window
         _server.OnConnectionApprovalRequested = HandleApprovalAsync;
         _server.OnStatusChanged = name => Dispatcher.Invoke(() => UpdateStatus(name));
         _server.OnNoteReceived = text => Dispatcher.Invoke(() => NotesList.Items.Insert(0, text));
+        _server.OnClipboardReceived = text => Dispatcher.Invoke(() =>
+        {
+            Clipboard.SetText(text);
+            NotesList.Items.Insert(0, $"[Clipboard] {text}");
+        });
         _server.OnFileTransferUpdated = (_, name, _, detail) =>
             Dispatcher.Invoke(() => TransfersList.Items.Insert(0, $"{name} — {detail}"));
         _server.OnBubblePreview = info => Dispatcher.Invoke(() => _bubbleOverlay.UpdatePreview(info, _store.Settings.Language));
@@ -51,6 +58,7 @@ public partial class MainWindow : Window
         UpdateStatus("");
 
         _discovery.Start();
+        _guestServer.Start();
         _server.Start();
         Closed += MainWindow_Closed;
     }
@@ -71,6 +79,8 @@ public partial class MainWindow : Window
         DropZoneText.Text = Localization.Get(l, "drop_zone");
         SendFileBtn.Content = Localization.Get(l, "send_file");
         OpenFolderBtn.Content = Localization.Get(l, "open_folder");
+        SendClipboardBtn.Content = Localization.Get(l, "send_clipboard");
+        GuestShareBtn.Content = Localization.Get(l, "guest_share");
         FilesTitle.Text = Localization.Get(l, "files_title");
         NotesTitle.Text = Localization.Get(l, "notes_title");
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
@@ -200,6 +210,37 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", _store.Settings.ReceiveFolder) { UseShellExecute = true });
     }
 
+    private void SendClipboardBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (Clipboard.ContainsText())
+        {
+            string text = Clipboard.GetText();
+            _ = _server.SendClipboardToPhoneAsync(text);
+        }
+    }
+
+    private void GuestShareBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog();
+        if (dlg.ShowDialog(this) != true) return;
+        var entry = _guestServer.CreateShare(dlg.FileName, 10);
+        if (entry == null) return;
+
+        GuestLinkText.Text = $"Guest (10 min): {entry.Url}  ({entry.FileName})";
+        Clipboard.SetText(entry.Url);
+
+        using var gen = new QRCodeGenerator();
+        using var data = gen.CreateQrCode(entry.Url, QRCodeGenerator.ECCLevel.Q);
+        var pngBytes = new PngByteQRCode(data).GetGraphic(6);
+        using var ms = new MemoryStream(pngBytes);
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = ms;
+        bmp.EndInit();
+        QrImage.Source = bmp;
+    }
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
@@ -222,6 +263,7 @@ public partial class MainWindow : Window
     {
         _bubbleOverlay.Close();
         _discovery.Dispose();
+        _guestServer.Dispose();
         _server.Dispose();
     }
 }
