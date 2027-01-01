@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PCConnector.Core;
+using Localization = PCConnector.Core.Localization;
 using PCConnector.Windows;
 using QRCoder;
 

@@ -1,6 +1,7 @@
 package com.pcconnector.app.ui
 
 import android.net.Uri
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -336,7 +337,12 @@ private fun BubbleDropCard(
                         val edge = if (edgeProgressTop > edgeProgressRight) "top" else "right"
                         val crossed = progress >= 0.85f
                         if (crossed && !readyToSend) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            val haptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HapticFeedbackConstants.CONFIRM
+                            } else {
+                                HapticFeedbackConstants.VIRTUAL_KEY
+                            }
+                            view.performHapticFeedback(haptic)
                         }
                         readyToSend = crossed
                         onPreview(edge, progress)

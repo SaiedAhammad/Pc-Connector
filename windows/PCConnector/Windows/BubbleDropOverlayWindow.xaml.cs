@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using PCConnector.Core;
+using Localization = PCConnector.Core.Localization;
 
 namespace PCConnector.Windows;
 
