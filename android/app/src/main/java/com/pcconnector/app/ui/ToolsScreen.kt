@@ -9,12 +9,10 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,16 +39,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -68,7 +63,9 @@ fun ToolsScreen(
     state: MainUiState,
     client: ConnectorClient,
     onToggleAudio: (Boolean) -> Unit,
+    onMutePcChange: (Boolean) -> Unit,
     onToggleScreen: (Boolean) -> Unit,
+    onEnterFullscreen: (String) -> Unit,
     onRefreshStats: () -> Unit
 ) {
     val bn = state.language == "bn"
@@ -91,7 +88,6 @@ fun ToolsScreen(
         return
     }
 
-    // Periodically refresh PC hardware stats while on Tools screen
     LaunchedEffect(state.phase) {
         while (state.phase == ConnectionPhase.AUTHENTICATED) {
             onRefreshStats()
@@ -100,12 +96,9 @@ fun ToolsScreen(
     }
 
     var gyroSteering by remember { mutableStateOf(false) }
-    var steeringLx by remember { mutableStateOf(0f) }
 
-    // Safe gyro listener for Steering mode (Item 14)
     DisposableEffect(gyroSteering) {
         if (!gyroSteering) {
-            steeringLx = 0f
             onDispose { }
         } else {
             val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -113,7 +106,6 @@ fun ToolsScreen(
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     val tilt = (-event.values[0] / 6.0f).coerceIn(-1f, 1f)
-                    steeringLx = tilt
                     client.sendGamepadState(lx = tilt.toDouble())
                 }
 
@@ -136,7 +128,7 @@ fun ToolsScreen(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ITEM 12: Live PC CPU / RAM / Disk Stats
+        // Live PC CPU / RAM / Disk Stats
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -166,7 +158,7 @@ fun ToolsScreen(
             }
         }
 
-        // ITEM 11: PC Sound on Phone (WASAPI Loopback)
+        // ITEM 11: PC Sound on Phone (WASAPI Loopback + Auto Mute PC + Bluetooth routing)
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = if (state.audioStreaming)
@@ -176,31 +168,64 @@ fun ToolsScreen(
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (bn) "ফোনে PC-এর সাউন্ড" else "PC Sound on Phone",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (bn) {
+                                "ফোন স্পিকার বা ব্লুটুথে সরাসরি ল্যাপটপের অডিও শুনুন (ড্রাইভার লাগে না)।"
+                            } else {
+                                "Live Windows WASAPI loopback audio to phone speaker or Bluetooth."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(checked = state.audioStreaming, onCheckedChange = onToggleAudio)
+                }
+
+                // Auto-mute laptop speaker toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = if (bn) "ফোনে PC-এর সাউন্ড (Item 11)" else "PC Sound on Phone (Item 11)",
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (bn) {
-                            "ফোন স্পিকার বা ব্লুটুথে সরাসরি ল্যাপটপের অডিও শুনুন (ড্রাইভার লাগে না)।"
-                        } else {
-                            "Live Windows WASAPI loopback audio to phone speaker or Bluetooth."
-                        },
+                        text = if (bn) "ল্যাপটপের স্পিকার বন্ধ রাখুন (Mute PC)" else "Mute laptop speakers while streaming",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = state.mutePcWhileStreaming, onCheckedChange = onMutePcChange)
+                }
+
+                if (state.bluetoothAudioActive) {
+                    Text(
+                        text = if (bn) "ব্লুটুথ হেডফোন/স্পিকার যুক্ত — সাউন্ড সরাসরি সেখানে যাচ্ছে" else "Bluetooth audio connected — routing automatically",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF0EA5E9),
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                Switch(checked = state.audioStreaming, onCheckedChange = onToggleAudio)
+
+                if (state.audioError.isNotBlank()) {
+                    Text(
+                        text = state.audioError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 
-        // ITEM 12: Live Remote Desktop Viewer & Touch Control
+        // ITEM 12: Live Remote Desktop Viewer & Fullscreen Landscape Mode
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -212,7 +237,7 @@ fun ToolsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (bn) "রিমোট ডেস্কটপ (Item 12)" else "Remote Desktop (Item 12)",
+                        text = if (bn) "রিমোট ডেস্কটপ" else "Remote Desktop",
                         fontWeight = FontWeight.Bold
                     )
                     Button(onClick = { onToggleScreen(!state.screenStreaming) }) {
@@ -221,6 +246,13 @@ fun ToolsScreen(
                             else (if (bn) "চালু করুন" else "Start")
                         )
                     }
+                }
+
+                Button(
+                    onClick = { onEnterFullscreen("screen") },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (bn) "ফুলস্ক্রিন রিমোট খুলুন (আড়াআড়ি)" else "Open Fullscreen Remote (Landscape)")
                 }
 
                 if (state.screenStreaming) {
@@ -275,7 +307,7 @@ fun ToolsScreen(
             }
         }
 
-        // ITEM 14: Game Controller (Keyboard/WASD instant mode + Tilt Gyro Steering + Rumble)
+        // ITEM 14: Game Controller (Compact + Fullscreen Landscape Console Controller)
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -287,7 +319,7 @@ fun ToolsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (bn) "গেম কন্ট্রোলার (Item 14)" else "Game Controller (Item 14)",
+                        text = if (bn) "গেম কন্ট্রোলার" else "Game Controller",
                         fontWeight = FontWeight.Bold
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -296,28 +328,34 @@ fun ToolsScreen(
                         Switch(checked = gyroSteering, onCheckedChange = { gyroSteering = it })
                     }
                 }
+
+                Button(
+                    onClick = { onEnterFullscreen("gamepad") },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (bn) "ফুলস্ক্রিন কন্ট্রোলার খুলুন (আড়াআড়ি)" else "Open Fullscreen Controller (Landscape)")
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // D-pad (WASD)
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PadKeyButton("▲", context) { client.sendGamepadState(up = true); vibrateShort(context) }
+                        PadKeyButton("▲") { client.sendGamepadState(up = true); vibrateShort(context) }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            PadKeyButton("◀", context) { client.sendGamepadState(left = true); vibrateShort(context) }
-                            PadKeyButton("▼", context) { client.sendGamepadState(down = true); vibrateShort(context) }
-                            PadKeyButton("▶", context) { client.sendGamepadState(right = true); vibrateShort(context) }
+                            PadKeyButton("◀") { client.sendGamepadState(left = true); vibrateShort(context) }
+                            PadKeyButton("▼") { client.sendGamepadState(down = true); vibrateShort(context) }
+                            PadKeyButton("▶") { client.sendGamepadState(right = true); vibrateShort(context) }
                         }
                     }
-                    // Action buttons
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PadKeyButton("Y", context) { client.sendGamepadState(y = true); vibrateShort(context) }
-                            PadKeyButton("X", context) { client.sendGamepadState(x = true); vibrateShort(context) }
+                            PadKeyButton("Y") { client.sendGamepadState(y = true); vibrateShort(context) }
+                            PadKeyButton("X") { client.sendGamepadState(x = true); vibrateShort(context) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PadKeyButton("A", context) { client.sendGamepadState(a = true); vibrateShort(context) }
-                            PadKeyButton("B", context) { client.sendGamepadState(b = true); vibrateShort(context) }
+                            PadKeyButton("A") { client.sendGamepadState(a = true); vibrateShort(context) }
+                            PadKeyButton("B") { client.sendGamepadState(b = true); vibrateShort(context) }
                         }
                     }
                 }
@@ -338,103 +376,21 @@ fun ToolsScreen(
             }
         }
 
-        // ITEM 15: Graphics Tablet Drawing Pad
-        val strokePoints = remember { mutableStateListOf<Offset>() }
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bn) "গ্রাফিক্স ট্যাবলেট প্যাড (Item 15)" else "Graphics Tablet Pad (Item 15)",
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(onClick = { strokePoints.clear() }) {
-                        Text(if (bn) "মুছুন" else "Clear")
-                    }
-                }
-                val padColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                val lineColor = MaterialTheme.colorScheme.primary
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(padColor)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { pos ->
-                                    strokePoints.add(pos)
-                                    client.sendTabletPointer(
-                                        (pos.x / size.width).coerceIn(0f, 1f),
-                                        (pos.y / size.height).coerceIn(0f, 1f),
-                                        "down"
-                                    )
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val pos = change.position
-                                    strokePoints.add(pos)
-                                    client.sendTabletPointer(
-                                        (pos.x / size.width).coerceIn(0f, 1f),
-                                        (pos.y / size.height).coerceIn(0f, 1f),
-                                        "move"
-                                    )
-                                },
-                                onDragEnd = {
-                                    client.sendTabletPointer(0.5f, 0.5f, "up")
-                                },
-                                onDragCancel = {
-                                    client.sendTabletPointer(0.5f, 0.5f, "up")
-                                }
-                            )
-                        }
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        for (i in 1 until strokePoints.size) {
-                            val a = strokePoints[i - 1]
-                            val b = strokePoints[i]
-                            if ((b - a).getDistance() < 80f) {
-                                drawLine(lineColor, a, b, strokeWidth = 5f, cap = StrokeCap.Round)
-                            }
-                        }
-                    }
-                    if (strokePoints.isEmpty()) {
-                        Text(
-                            text = if (bn) "আঙুল বা স্টাইলাস দিয়ে আঁকুন — সরাসরি PC-তে আঁকা হবে" else "Draw here — mirrors directly onto Paint/Krita/Photoshop on PC",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(12.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // ITEM 13 & 15 Honest Virtual Driver Info
+        // Pointer note: Graphics Tablet moved to Mouse tab for larger drawing area
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (bn) "ওয়েবক্যাম, মাইক ও ভার্চুয়াল ডিসপ্লে (Windows 10/11)" else "Webcam, Mic & Virtual Displays (Windows 10/11)",
+                    text = if (bn) "গ্রাফিক্স ট্যাবলেট এখন বড় সাইজে ‘মাউস’ ট্যাবে!" else "Graphics Tablet moved to the ‘Mouse’ tab",
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = if (bn) {
-                        "Windows অ্যাপের ‘অডিও ও টুলস’ ট্যাবে OBS Virtual Camera, VB-Cable, ViGEmBus ও Virtual-Display-Driver (সর্বোচ্চ ৪টি ডিসপ্লে) ডাউনলোডের ফ্রি লিংক দেওয়া আছে।"
+                        "নিচের ‘মাউস’ ট্যাবে গিয়ে উপরের ‘গ্রাফিক্স ট্যাব’ সুইচে চাপ দিলেই বড় ক্যানভাসে আঁকতে পারবেন। আর মূল ফিচারগুলো ব্যবহার করতে আলাদা কোনো ড্রাইভার ইনস্টল করতে হয় না।"
                     } else {
-                        "Open the ‘Audio & Tools’ tab inside the Windows app for free links to OBS Virtual Camera, VB-Cable, ViGEmBus, and Virtual-Display-Driver (up to 4 virtual displays)."
+                        "Open the ‘Mouse’ tab and switch to ‘Graphics Tablet’ for the large drawing canvas. Core features work without installing any extra Windows drivers."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -461,7 +417,7 @@ private fun StatMiniBox(label: String, value: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun PadKeyButton(label: String, context: Context, onPress: () -> Unit) {
+private fun PadKeyButton(label: String, onPress: () -> Unit) {
     Box(
         modifier = Modifier
             .width(50.dp)

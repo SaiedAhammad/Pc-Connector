@@ -6,12 +6,15 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  Lock,
   Moon,
   Search,
   Sun,
 } from 'lucide-react';
 import { BUILD_ITEMS, type Lang } from './data/projectData';
 import logoUrl from '../assets/logo.svg?url';
+import { AdminDashboard, VerifyUserPortal } from './components/AdminPortal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 type Tab = 'files' | 'progress' | 'setup' | 'checklist';
 
@@ -83,6 +86,22 @@ export default function App() {
       return {};
     }
   });
+  const [routeMode, setRouteMode] = useState<'hub' | 'admin' | 'verify'>(() => {
+    if (typeof window === 'undefined') return 'hub';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('verify') === '1') return 'verify';
+    if (window.location.hash === '#admin') return 'admin';
+    return 'hub';
+  });
+
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash === '#admin') setRouteMode('admin');
+      else if (routeMode === 'admin') setRouteMode('hub');
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [routeMode]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -180,7 +199,40 @@ export default function App() {
   const doneCount = BUILD_ITEMS.filter((i) => i.status === 'done').length;
   const testedCount = BUILD_ITEMS.filter((i) => checkedItems[i.id]).length;
 
+  if (routeMode === 'verify') {
+    const params = new URLSearchParams(window.location.search);
+    const plat = params.get('platform');
+    const safePlat = plat === 'windows' || plat === 'web' ? plat : 'android';
+    return (
+      <ErrorBoundary>
+        <VerifyUserPortal
+          initialName={params.get('name') || ''}
+          initialDevice={params.get('device') || 'Android Phone'}
+          initialPlatform={safePlat}
+          onBack={() => {
+            window.history.replaceState({}, '', window.location.pathname);
+            setRouteMode('hub');
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (routeMode === 'admin') {
+    return (
+      <ErrorBoundary>
+        <AdminDashboard
+          onBack={() => {
+            window.location.hash = '';
+            setRouteMode('hub');
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
+    <ErrorBoundary>
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Clean 3-zone Top Bar */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
@@ -566,6 +618,21 @@ export default function App() {
           </section>
         )}
       </main>
+      <footer className="mx-auto max-w-[1380px] px-5 pb-6 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-500">
+        <span>© ২০২৭ সাইয়েদ আহম্মদ (Saied Ahammad) — দোয়ার দরখাস্ত</span>
+        <button
+          type="button"
+          onClick={() => {
+            window.location.hash = '#admin';
+            setRouteMode('admin');
+          }}
+          title="Admin"
+          className="inline-flex items-center gap-1 opacity-40 hover:opacity-100 transition-opacity"
+        >
+          <Lock className="h-3 w-3" />
+        </button>
+      </footer>
     </div>
+    </ErrorBoundary>
   );
 }

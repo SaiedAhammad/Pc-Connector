@@ -17,7 +17,7 @@ public partial class BubbleDropOverlayWindow : Window
     private void PositionOnRightEdge()
     {
         var work = SystemParameters.WorkArea;
-        Left = work.Right - Width - 16;
+        Left = work.Right - Width - 10;
         Top = work.Top + (work.Height - Height) / 2;
     }
 
@@ -27,47 +27,100 @@ public partial class BubbleDropOverlayWindow : Window
         if (info.Edge == "top")
         {
             Left = work.Left + (work.Width - Width) / 2;
-            Top = work.Top + 12;
+            Top = work.Top + 10;
         }
         else
         {
             PositionOnRightEdge();
         }
 
+        // Clear any previous fade animation hold so Opacity updates properly every single time!
+        BeginAnimation(OpacityProperty, null);
+
         if (!IsVisible) Show();
+
+        double prog = Math.Clamp(info.Progress, 0, 1);
+        bool ready = prog >= 0.85;
 
         HeaderText.Text = Localization.Get(lang, "bubble_incoming");
         FileNameText.Text = info.FileName;
-        HintText.Text = info.Progress >= 0.85
-            ? Localization.Get(lang, "bubble_release")
-            : $"{(int)(info.Progress * 100)}%";
-
-        double targetScale = 0.72 + (0.30 * Math.Clamp(info.Progress, 0, 1));
-        double slideX = info.Edge == "top" ? 0 : (1.0 - Math.Clamp(info.Progress, 0, 1)) * 140.0;
-        double slideY = info.Edge == "top" ? -(1.0 - Math.Clamp(info.Progress, 0, 1)) * 80.0 : 0;
-
-        Card.BorderBrush = new SolidColorBrush(info.Progress >= 0.85
+        DropProgress.Value = prog * 100.0;
+        DropProgress.Foreground = new SolidColorBrush(ready
             ? (Color)ColorConverter.ConvertFromString("#4ADE80")
-            : (Color)ColorConverter.ConvertFromString("#60A5FA"));
+            : (Color)ColorConverter.ConvertFromString("#38BDF8"));
 
-        AnimateTransform(targetScale, slideX, slideY, 120);
-        Opacity = Math.Clamp(0.35 + info.Progress * 0.65, 0.35, 1.0);
+        HintText.Text = ready
+            ? Localization.Get(lang, "bubble_release")
+            : $"{(int)(prog * 100)}%";
+
+        RippleRing.BorderBrush = new SolidColorBrush(ready
+            ? (Color)ColorConverter.ConvertFromString("#AA4ADE80")
+            : (Color)ColorConverter.ConvertFromString("#9938BDF8"));
+        RippleRing.Background = new SolidColorBrush(ready
+            ? (Color)ColorConverter.ConvertFromString("#304ADE80")
+            : (Color)ColorConverter.ConvertFromString("#260EA5E9"));
+
+        double targetScale = 0.78 + (0.24 * prog);
+        double slideX = info.Edge == "top" ? 0 : (1.0 - prog) * 140.0;
+        double slideY = info.Edge == "top" ? -(1.0 - prog) * 90.0 : 0;
+
+        AnimateTransform(targetScale, slideX, slideY, 110);
+        AnimateRipple(0.92 + prog * 0.14);
+        Opacity = Math.Clamp(0.45 + prog * 0.55, 0.45, 1.0);
+    }
+
+    public void ShowReceivedToast(string fileName, string lang)
+    {
+        PositionOnRightEdge();
+        BeginAnimation(OpacityProperty, null);
+        if (!IsVisible) Show();
+
+        HeaderText.Text = lang == "bn" ? "ফাইল চলে এসেছে ✓" : "File Received ✓";
+        FileNameText.Text = fileName;
+        DropProgress.Value = 100;
+        DropProgress.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+        HintText.Text = lang == "bn" ? "ওপেন হচ্ছে…" : "Opening…";
+        Opacity = 1.0;
+
+        AnimateTransform(1.04, 0, 0, 180);
+        AnimateRipple(1.12);
+
+        var fade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(500))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(1600),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Hide();
+        };
+        BeginAnimation(OpacityProperty, fade);
     }
 
     public void PlayCommitAndHide()
     {
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         AnimateTransform(1.08, 0, 0, 180);
-        var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease };
-        fade.Completed += (_, _) => Hide();
+        AnimateRipple(1.18);
+        var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(360)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Hide();
+        };
         BeginAnimation(OpacityProperty, fade);
     }
 
     public void PlayCancelAndHide()
     {
-        AnimateTransform(0.65, 150, 0, 180);
-        var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(180));
-        fade.Completed += (_, _) => Hide();
+        AnimateTransform(0.68, 160, 0, 180);
+        var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(200));
+        fade.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Hide();
+        };
         BeginAnimation(OpacityProperty, fade);
     }
 
@@ -79,5 +132,13 @@ public partial class BubbleDropOverlayWindow : Window
         CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scale, dur) { EasingFunction = ease });
         CardShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(shiftX, dur) { EasingFunction = ease });
         CardShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(shiftY, dur) { EasingFunction = ease });
+    }
+
+    private void AnimateRipple(double scale)
+    {
+        var dur = TimeSpan.FromMilliseconds(160);
+        var ease = new SineEase { EasingMode = EasingMode.EaseOut };
+        RippleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(scale, dur) { EasingFunction = ease });
+        RippleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scale, dur) { EasingFunction = ease });
     }
 }

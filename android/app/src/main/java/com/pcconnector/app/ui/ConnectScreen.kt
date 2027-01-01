@@ -100,9 +100,15 @@ fun ConnectScreen(
                             MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (state.phase == ConnectionPhase.AUTHENTICATED || state.phase == ConnectionPhase.WAITING_ACCEPT) {
+                if (state.phase == ConnectionPhase.AUTHENTICATED ||
+                    state.phase == ConnectionPhase.WAITING_ACCEPT ||
+                    state.phase == ConnectionPhase.CONNECTING
+                ) {
                     OutlinedButton(onClick = onDisconnect) {
-                        Text(stringResource(R.string.disconnect))
+                        Text(
+                            if (state.phase == ConnectionPhase.CONNECTING) stringResource(R.string.cancel)
+                            else stringResource(R.string.disconnect)
+                        )
                     }
                 }
             }

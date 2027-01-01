@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         _bubbleOverlay = new BubbleDropOverlayWindow();
 
         AutoAcceptCheck.IsChecked = _store.Settings.AutoAcceptPairedPhones;
+        AutoOpenFilesCheck.IsChecked = _store.Settings.AutoOpenReceivedFiles;
         App.ApplyTheme(_store.Settings.Theme);
         ApplyLocalization();
 
@@ -58,6 +59,18 @@ public partial class MainWindow : Window
         });
         _server.OnFileTransferUpdated = (_, name, _, detail) =>
             Dispatcher.Invoke(() => TransfersList.Items.Insert(0, $"{name} — {detail}"));
+        _server.OnFileReceivedComplete = (fileName, fullPath) => Dispatcher.Invoke(() =>
+        {
+            _bubbleOverlay.ShowReceivedToast(fileName, _store.Settings.Language);
+            if (_store.Settings.AutoOpenReceivedFiles && File.Exists(fullPath))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(fullPath) { UseShellExecute = true });
+                }
+                catch { }
+            }
+        });
         _server.OnBubblePreview = info => Dispatcher.Invoke(() => _bubbleOverlay.UpdatePreview(info, _store.Settings.Language));
         _server.OnBubbleCommit = _ => Dispatcher.Invoke(() => _bubbleOverlay.PlayCommitAndHide());
         _server.OnBubbleCancel = _ => Dispatcher.Invoke(() => _bubbleOverlay.PlayCancelAndHide());
@@ -138,6 +151,9 @@ public partial class MainWindow : Window
         NoPairedText.Text = bn ? "এখনো কোনো ফোন পেয়ার করা নেই।" : "No phones paired yet.";
         QuickShowQrBtn.Content = Localization.Get(l, "show_qr_btn");
         AutoAcceptText.Text = Localization.Get(l, "auto_accept");
+        AutoOpenFilesText.Text = bn
+            ? "ফোন থেকে ছবি/ফাইল এলে ল্যাপটপে অটোমেটিক ওপেন হবে"
+            : "Auto-open received photos/files on laptop";
 
         DropZoneText.Text = Localization.Get(l, "drop_zone");
         SendFileBtn.Content = Localization.Get(l, "send_file");
@@ -147,7 +163,16 @@ public partial class MainWindow : Window
         FilesTitle.Text = Localization.Get(l, "files_title");
         NotesTitle.Text = Localization.Get(l, "notes_title");
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
+        GuideBtn.Content = bn ? "ব্যবহার নির্দেশনা" : "User Guide";
         UpdateBtn.Content = bn ? "আপডেট চেক" : "Check Update";
+        CreatorNameText.Text = bn
+            ? $"{CreatorAttribution.NameBn} ({CreatorAttribution.NameEn})"
+            : CreatorAttribution.NameEn;
+        CreatorDuaText.Text = bn ? CreatorAttribution.DuaBn : CreatorAttribution.DuaEn;
+        CreatorCopyrightText.Text = bn ? CreatorAttribution.CopyrightBn : CreatorAttribution.CopyrightEn;
+        FbProfileBtn.Content = bn ? "Facebook আইডি" : "Facebook ID";
+        FbPageBtn.Content = bn ? "Facebook পেজ" : "Facebook Page";
+        CreatorHelpText.Text = bn ? "যদি কোনো সমস্যা হয়, মেসেঞ্জারে জানান!" : "If you face any issue, message me on Messenger!";
         ThemeBtn.Content = _store.Settings.Theme switch
         {
             "light" => bn ? "সাদা" : "Light",
@@ -171,9 +196,12 @@ public partial class MainWindow : Window
     private void UpdateToolsStatus()
     {
         bool bn = _store.Settings.Language == "bn";
+        string err = _server.AudioLastError;
         AudioStreamStatusText.Text = _server.IsAudioStreaming
             ? (bn ? "PC অডিও স্ট্রিম (WASAPI): চালু আছে ●" : "PC Audio Stream (WASAPI): Active ●")
-            : (bn ? "PC অডিও স্ট্রিম (WASAPI): বন্ধ" : "PC Audio Stream (WASAPI): Standby");
+            : !string.IsNullOrWhiteSpace(err)
+                ? (bn ? $"PC অডিও ত্রুটি: {err}" : $"PC Audio Error: {err}")
+                : (bn ? "PC অডিও স্ট্রিম (WASAPI): বন্ধ" : "PC Audio Stream (WASAPI): Standby");
         ScreenStreamStatusText.Text = _server.IsScreenStreaming
             ? (bn ? "লাইভ রিমোট স্ক্রিন: চালু আছে ●" : "Live Remote Screen: Active ●")
             : (bn ? "লাইভ রিমোট স্ক্রিন: বন্ধ" : "Live Remote Screen: Standby");
@@ -257,6 +285,13 @@ public partial class MainWindow : Window
         _store.Save();
     }
 
+    private void AutoOpenFilesCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_store == null) return;
+        _store.Settings.AutoOpenReceivedFiles = AutoOpenFilesCheck.IsChecked == true;
+        _store.Save();
+    }
+
     private void NewPinBtn_Click(object sender, RoutedEventArgs e)
     {
         _server.RegeneratePin();
@@ -293,6 +328,25 @@ public partial class MainWindow : Window
         _store.Save();
         App.ApplyTheme(_store.Settings.Theme);
         ApplyLocalization();
+    }
+
+    private void GuideBtn_Click(object sender, RoutedEventArgs e)
+    {
+        bool bn = _store.Settings.Language == "bn";
+        string msg = bn
+            ? "PC Connector ব্যবহার নির্দেশনা:\n\n" +
+              "১. কানেক্ট করা: ফোন ও ল্যাপটপ একই Wi-Fi বা মোবাইল হটস্পটে যুক্ত করুন। ‘পেয়ারিং ও সেটিংস’ ট্যাবে থাকা QR কোড ফোন থেকে স্ক্যান করুন অথবা ৬ সংখ্যার PIN দিন।\n\n" +
+              "২. ফাইল ও Bubble Drop: ‘ফাইল ও নোট’ ট্যাবে যেকোনো ফাইল ড্র্যাগ-অ্যান্ড-ড্রপ করলেই ফোনে চলে যাবে। ফোন থেকে ফাইল পাঠালে রঙিন অ্যানিমেশন দেখাবে ও চাইলে অটো-ওপেন হবে।\n\n" +
+              "৩. অডিও ও রিমোট টুলস: ফোন থেকেই PC-এর সাউন্ড, রিমোট ডেস্কটপ, গেম কন্ট্রোলার ও গ্রাফিক্স ট্যাবলেট চালাতে পারবেন (মূল ফিচারগুলোর জন্য কোনো আলাদা ড্রাইভার লাগে না)।\n\n" +
+              "৪. নিরাপদ অটো-রিসিভ: একবার ফোন পেয়ার হয়ে গেলে পরের বার অটোমেটিক কানেক্ট হয়ে যাবে।\n\n" +
+              $"{CreatorAttribution.DuaBn}\n{CreatorAttribution.CopyrightBn}"
+            : "PC Connector User Guide:\n\n" +
+              "1. Connect: Keep phone and PC on the same Wi-Fi or hotspot. Scan the QR code inside 'Pairing & Settings' or enter the 6-digit PIN.\n\n" +
+              "2. Files & Bubble Drop: Drag & drop files into 'Files & Notes' to send to your phone. Incoming files show a glowing toast and can auto-open.\n\n" +
+              "3. Audio & Tools: Stream PC sound, Remote Desktop, Gamepad, and Graphics Tablet directly from your phone (zero extra drivers required for core features).\n\n" +
+              "4. Auto-Reconnect: Paired phones reconnect automatically.\n\n" +
+              $"{CreatorAttribution.DuaEn}\n{CreatorAttribution.CopyrightEn}";
+        MessageBox.Show(this, msg, bn ? "ব্যবহার নির্দেশনা — PC Connector" : "PC Connector Guide", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private async void UpdateBtn_Click(object sender, RoutedEventArgs e)
@@ -412,6 +466,12 @@ public partial class MainWindow : Window
 
     private void OpenVbCableBtn_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
+
+    private void FbProfileBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo(CreatorAttribution.FacebookProfileUrl) { UseShellExecute = true });
+
+    private void FbPageBtn_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo(CreatorAttribution.FacebookPageUrl) { UseShellExecute = true });
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {

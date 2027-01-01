@@ -4,31 +4,33 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <title>PC Connector — Auto Download</title>
+  <title>PC Connector — Smart Download</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #f8fafc;
-      --card: #ffffff;
-      --border: #e2e8f0;
-      --text: #0f172a;
-      --muted: #475569;
-      --accent: #0f4c81;
+      --bg: #07152e;
+      --card: #0e2144;
+      --border: #1e3a6e;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+      --accent-dark: #0284c7;
       --accent-text: #ffffff;
-      --secondary: #f1f5f9;
-      --ok: #15803d;
+      --secondary: #152d59;
+      --ok: #38bdf8;
     }
-    @media (prefers-color-scheme: dark) {
+    @media (prefers-color-scheme: light) {
       :root {
-        --bg: #0b1120;
-        --card: #111827;
-        --border: #1e293b;
-        --text: #f1f5f9;
-        --muted: #94a3b8;
-        --accent: #2563eb;
+        --bg: #f0f6ff;
+        --card: #ffffff;
+        --border: #cbd5e1;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0f4c81;
+        --accent-dark: #0a365c;
         --accent-text: #ffffff;
-        --secondary: #1e293b;
-        --ok: #4ade80;
+        --secondary: #e2ecf8;
+        --ok: #0369a1;
       }
     }
     * { box-sizing: border-box; }
@@ -38,7 +40,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: 20px;
       font-family: system-ui, -apple-system, "Segoe UI", "Hind Siliguri", sans-serif;
       background: var(--bg);
       color: var(--text);
@@ -48,55 +50,141 @@
       max-width: 520px;
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px;
+      border-radius: 20px;
+      padding: 28px 24px 22px;
       text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
     }
     .logo {
-      width: 76px;
-      height: 76px;
-      margin: 0 auto 14px;
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 12px;
       display: block;
       border-radius: 16px;
     }
-    h1 { margin: 0 0 4px; font-size: 24px; }
+    h1 { margin: 0 0 4px; font-size: 25px; }
     .ver {
       margin: 0 0 10px;
-      font-size: 13px;
-      font-weight: 600;
+      font-size: 13.5px;
+      font-weight: 700;
       color: var(--ok);
     }
-    p { margin: 0 0 16px; font-size: 14px; line-height: 1.55; color: var(--muted); }
-    .status {
-      padding: 12px 14px;
-      border-radius: 10px;
-      background: var(--secondary);
-      font-size: 13.5px;
-      margin-bottom: 18px;
-      font-weight: 600;
+    p { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+
+    /* BIG unmistakable Auto-Download status banner */
+    .auto-banner {
+      padding: 18px 16px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.22), rgba(37, 99, 235, 0.22));
+      border: 2px solid var(--accent);
+      margin: 10px 0 18px;
     }
+    .auto-banner.done {
+      border-color: #22c55e;
+      background: rgba(34, 197, 94, 0.14);
+    }
+    .auto-title {
+      font-size: 21px;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .pulse-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--accent);
+      animation: pulse 1.1s infinite ease-in-out;
+      flex-shrink: 0;
+    }
+    .auto-banner.done .pulse-dot {
+      background: #22c55e;
+      animation: none;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.45; }
+    }
+    .auto-sub {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
     .btns { display: grid; gap: 10px; }
     a.btn {
       display: block;
       text-decoration: none;
       padding: 13px 16px;
-      border-radius: 10px;
-      font-weight: 600;
-      font-size: 14px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 14.5px;
       border: 1px solid var(--border);
       background: var(--secondary);
       color: var(--text);
+      cursor: pointer;
     }
     a.btn.primary {
       background: var(--accent);
       border-color: var(--accent);
       color: var(--accent-text);
     }
-    .note {
-      margin-top: 18px;
+    a.btn.primary:hover {
+      background: var(--accent-dark);
+    }
+
+    /* Creator footer with circular photo + Dua request */
+    .creator {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+    }
+    .avatar-ring {
+      width: 60px;
+      height: 60px;
+      border-radius: 999px;
+      padding: 2.5px;
+      background: linear-gradient(135deg, #38bdf8, #1d4ed8);
+      flex-shrink: 0;
+    }
+    .avatar-ring img {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+      background: #071a43;
+    }
+    .creator-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+      margin: 0;
+    }
+    .creator-en {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ok);
+      margin: 1px 0 4px;
+    }
+    .creator-dua {
       font-size: 12px;
       color: var(--muted);
-      line-height: 1.5;
+      line-height: 1.45;
+      margin: 0;
+    }
+    .copy {
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--muted);
     }
   </style>
 </head>
@@ -105,20 +193,38 @@
     <img src="./logo.svg" alt="PC Connector" class="logo" />
     <h1>PC Connector</h1>
     <div id="versionText" class="ver">সর্বশেষ ভার্সন খোঁজা হচ্ছে…</div>
-    <p id="subtitle">ডিভাইস শনাক্ত করা হচ্ছে… / Detecting your device…</p>
+    <p id="subtitle">ডিভাইস শনাক্ত করা হচ্ছে…</p>
 
-    <div id="status" class="status">একটু অপেক্ষা করুন…</div>
+    <div id="autoBanner" class="auto-banner">
+      <div class="auto-title">
+        <span class="pulse-dot"></span>
+        <span id="statusTitle">অটো ডাউনলোড হচ্ছে…</span>
+      </div>
+      <div id="statusSub" class="auto-sub">একটু অপেক্ষা করুন, আপনার ডিভাইস অনুযায়ী ফাইল প্রস্তুত হচ্ছে।</div>
+    </div>
 
     <div class="btns">
       <a id="androidBtn" class="btn" href="#">Android অ্যাপ ডাউনলোড (.apk)</a>
       <a id="windowsBtn" class="btn" href="#">Windows 10 / 11 সফটওয়্যার ডাউনলোড (.exe)</a>
-      <a id="releaseBtn" class="btn" href="https://github.com/SaiedAhammad/Pc-Connector/releases/latest">সব ভার্সন দেখুন (GitHub Releases)</a>
     </div>
 
-    <p class="note">
-      লিংকটি সবসময় সর্বশেষ ভার্সন (uncached) সরাসরি ডাউনলোড করে।<br />
-      টিপস: Fixed Android release key GitHub Secrets-এ যোগ না করা পর্যন্ত আপডেটের আগে পুরনো APK একবার আনইনস্টল করে নতুনটি ইনস্টল করতে হতে পারে।
-    </p>
+    <!-- Creator credit footer (circular photo + Dua request + copyright) -->
+    <div class="creator">
+      <div class="avatar-ring">
+        <img src="./creator_saied_ahammad.jpg" alt="Saied Ahammad" />
+      </div>
+      <div>
+        <p class="creator-name">সাইয়েদ আহম্মদ</p>
+        <p class="creator-en">Saied Ahammad · নির্মাতা ও ডেভেলপার</p>
+        <p class="creator-dua">দোয়ার দরখাস্ত: এই অ্যাপটি ভালো লাগলে বা কাজে এলে অনুগ্রহ করে আমার জন্য দোয়া করবেন।</p>
+        <p class="creator-dua" style="margin-top:6px;">
+          <a href="https://www.facebook.com/share/1AKvbgzx3H/" target="_blank" rel="noopener" style="color:var(--ok);font-weight:700;text-decoration:none;margin-right:10px;">Facebook আইডি</a>
+          <a href="https://www.facebook.com/share/1KgcxK3xbc/" target="_blank" rel="noopener" style="color:var(--ok);font-weight:700;text-decoration:none;">Facebook পেজ</a>
+        </p>
+        <p class="creator-dua" style="margin-top:3px;color:var(--ok);font-weight:600;">যদি কোনো সমস্যা হয়, মেসেঞ্জারে জানান!</p>
+      </div>
+    </div>
+    <div class="copy">© ২০২৭ সাইয়েদ আহম্মদ (Saied Ahammad) — সর্বস্বত্ব সংরক্ষিত</div>
   </main>
 
   <script>
@@ -130,8 +236,9 @@
 
       var androidBtn = document.getElementById("androidBtn");
       var windowsBtn = document.getElementById("windowsBtn");
-      var releaseBtn = document.getElementById("releaseBtn");
-      var statusEl = document.getElementById("status");
+      var banner = document.getElementById("autoBanner");
+      var statusTitle = document.getElementById("statusTitle");
+      var statusSub = document.getElementById("statusSub");
       var subtitleEl = document.getElementById("subtitle");
       var versionEl = document.getElementById("versionText");
 
@@ -139,25 +246,53 @@
       var isAndroid = /Android/i.test(ua);
       var isWindows = /Windows/i.test(ua);
 
-      function startWithUrls(apkUrl, exeUrl, releasePage, label) {
+      function markDownloaded(versionTag) {
+        try {
+          localStorage.setItem("pcc_auto_dl_version", versionTag);
+        } catch (e) {}
+      }
+
+      function alreadyDownloaded(versionTag) {
+        try {
+          return localStorage.getItem("pcc_auto_dl_version") === versionTag;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function startWithUrls(apkUrl, exeUrl, label) {
         androidBtn.href = apkUrl;
         windowsBtn.href = exeUrl;
-        releaseBtn.href = releasePage;
         versionEl.textContent = label;
 
-        if (isAndroid) {
-          subtitleEl.textContent = "Android ফোন শনাক্ত হয়েছে!";
-          statusEl.textContent = "সর্বশেষ APK (" + label + ") অটোমেটিক ডাউনলোড হচ্ছে…";
-          androidBtn.classList.add("primary");
-          setTimeout(function () { window.location.href = apkUrl; }, 800);
-        } else if (isWindows) {
-          subtitleEl.textContent = "Windows ল্যাপটপ/PC শনাক্ত হয়েছে!";
-          statusEl.textContent = "সর্বশেষ Windows ইনস্টলার (" + label + ") অটোমেটিক ডাউনলোড হচ্ছে…";
-          windowsBtn.classList.add("primary");
-          setTimeout(function () { window.location.href = exeUrl; }, 800);
+        androidBtn.onclick = function () { markDownloaded(label); };
+        windowsBtn.onclick = function () { markDownloaded(label); };
+
+        if (isAndroid || isWindows) {
+          var targetUrl = isAndroid ? apkUrl : exeUrl;
+          var targetLabel = isAndroid ? "Android APK" : "Windows সফটওয়্যার";
+          subtitleEl.textContent = (isAndroid ? "Android ফোন" : "Windows ল্যাপটপ/PC") + " শনাক্ত হয়েছে!";
+          if (isAndroid) androidBtn.classList.add("primary");
+          else windowsBtn.classList.add("primary");
+
+          if (alreadyDownloaded(label)) {
+            banner.classList.add("done");
+            statusTitle.textContent = "ইতিমধ্যেই ডাউনলোড হয়েছে ✓";
+            statusSub.textContent = "আপনার ডিভাইসে এই ভার্সন (" + label + ") আগেই ডাউনলোড করা হয়েছে। পুনরায় দরকার হলে নিচের বাটনে চাপ দিন।";
+          } else {
+            banner.classList.remove("done");
+            statusTitle.textContent = "অটো ডাউনলোড হচ্ছে…";
+            statusSub.textContent = targetLabel + " (" + label + ") স্বয়ংক্রিয়ভাবে ডাউনলোড শুরু হচ্ছে। আর আবার ক্লিক করতে হবে না।";
+            markDownloaded(label);
+            setTimeout(function () {
+              window.location.href = targetUrl;
+            }, 900);
+          }
         } else {
+          banner.classList.add("done");
           subtitleEl.textContent = "আপনার ডিভাইস অনুযায়ী নিচের বাটন থেকে ডাউনলোড করুন।";
-          statusEl.textContent = "অটো-ডিটেকশন চালু আছে: Android হলে .apk, Windows 10/11 হলে .exe সিলেক্ট হবে।";
+          statusTitle.textContent = "ডাউনলোডের জন্য প্রস্তুত";
+          statusSub.textContent = "Android ফোনে .apk অথবা Windows 10/11 ল্যাপটপে .exe বাটনে চাপ দিন।";
         }
       }
 
@@ -169,8 +304,7 @@
             startWithUrls(
               fallbackBase + "PCConnector.apk?t=" + ts,
               fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts,
-              "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest",
-              "Latest Release"
+              "Latest"
             );
             return;
           }
@@ -184,7 +318,6 @@
           startWithUrls(
             apkUrl || (fallbackBase + "PCConnector.apk?t=" + ts),
             exeUrl || (fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts),
-            data.html_url || ("https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest"),
             data.tag_name || "Latest"
           );
         })
@@ -193,8 +326,7 @@
           startWithUrls(
             fallbackBase + "PCConnector.apk?t=" + ts,
             fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts,
-            "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest",
-            "Latest Release"
+            "Latest"
           );
         });
     })();

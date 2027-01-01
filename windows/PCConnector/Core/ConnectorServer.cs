@@ -47,12 +47,14 @@ public sealed class ConnectorServer : IDisposable
     public bool IsClientAuthenticated => _authenticated && _activeStream != null;
     public bool IsAudioStreaming => _audioStreamer.IsRunning;
     public bool IsScreenStreaming => _screenStreamer.IsRunning;
+    public string AudioLastError => _audioStreamer.LastError;
 
     public Func<string, string, string, Task<bool>>? OnConnectionApprovalRequested { get; set; }
     public Action<string>? OnStatusChanged { get; set; }
     public Action<string>? OnNoteReceived { get; set; }
     public Action<string>? OnClipboardReceived { get; set; }
     public Action<string, string, long, string>? OnFileTransferUpdated { get; set; }
+    public Action<string, string>? OnFileReceivedComplete { get; set; }
     public Action<BubblePreviewInfo>? OnBubblePreview { get; set; }
     public Action<string>? OnBubbleCommit { get; set; }
     public Action<string>? OnBubbleCancel { get; set; }
@@ -92,6 +94,7 @@ public sealed class ConnectorServer : IDisposable
         Stop();
         _cts = new CancellationTokenSource();
         _listener = new TcpListener(IPAddress.Any, Protocol.TlsPort);
+        _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         _listener.Start();
         _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
@@ -558,6 +561,7 @@ public sealed class ConnectorServer : IDisposable
                             machineName = snap.MachineName,
                             uptimeSeconds = snap.UptimeSeconds,
                             audioStreaming = _audioStreamer.IsRunning,
+                            audioError = _audioStreamer.LastError,
                             screenStreaming = _screenStreamer.IsRunning
                         }, ct);
                         break;
@@ -596,8 +600,9 @@ public sealed class ConnectorServer : IDisposable
                     {
                         using var doc = frame.Value.AsJson();
                         bool enabled = doc.RootElement.TryGetProperty("enabled", out var en) && en.GetBoolean();
+                        bool mutePc = !doc.RootElement.TryGetProperty("mutePc", out var mp) || mp.GetBoolean();
                         if (enabled)
-                            _audioStreamer.Start();
+                            _audioStreamer.Start(mutePc);
                         else
                             _audioStreamer.Stop();
                         OnToolsStateChanged?.Invoke();
@@ -718,6 +723,10 @@ public sealed class ConnectorServer : IDisposable
 
         bool ok = string.IsNullOrWhiteSpace(expectedSha) || expectedSha == actualSha;
         OnFileTransferUpdated?.Invoke(id, meta.FileName, meta.Size, ok ? $"Saved: {meta.TargetPath}" : "Checksum mismatch");
+        if (ok)
+        {
+            OnFileReceivedComplete?.Invoke(meta.FileName, meta.TargetPath);
+        }
     }
 
     private async Task HandleListPcFilesAsync(SslStream ssl, Protocol.Frame frame, CancellationToken ct)
@@ -856,15 +865,31 @@ public sealed class ConnectorServer : IDisposable
 
     public void DisconnectActiveClient()
     {
+        var oldStream = _activeStream;
+        var oldClient = _activeClient;
         _authenticated = false;
+        _activeStream = null;
+        _activeClient = null;
+        _failedPairAttempts = 0;
+        _pairCooldownUntilUtc = DateTime.MinValue;
+        ConnectedDeviceName = "";
+
         _screenStreamer.Stop();
         _audioStreamer.Stop();
         GamepadMapper.ReleaseAll();
-        try { _activeStream?.Dispose(); } catch { }
-        try { _activeClient?.Dispose(); } catch { }
-        _activeStream = null;
-        _activeClient = null;
-        ConnectedDeviceName = "";
+
+        // Notify phone cleanly so it can immediately reconnect later without stale socket state
+        if (oldStream != null)
+        {
+            try
+            {
+                Protocol.WriteJsonFrameAsync(oldStream, Protocol.TypeDisconnect, new { reason = "pc_disconnect" }, CancellationToken.None)
+                    .Wait(200);
+            }
+            catch { }
+            try { oldStream.Dispose(); } catch { }
+        }
+        try { oldClient?.Dispose(); } catch { }
         OnToolsStateChanged?.Invoke();
         OnStatusChanged?.Invoke("");
     }

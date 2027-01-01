@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Registered PC Connector user verified with Google Sign-In for owner-only access management and revocation.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the signed-in user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified Gmail address from Google Sign-In."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full name confirmed by the user."
+        },
+        "deviceModel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Device model or PC hostname reported during login."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "windows", "web"],
+          "description": "Client platform where the account was confirmed."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "banned"],
+          "description": "Account access status controlled solely by the owner/admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user first registered."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's latest login/verification check."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "email",
+        "displayName",
+        "deviceModel",
+        "platform",
+        "status",
+        "createdAt",
+        "lastSeenAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup entry granting access to the owner-only dashboard.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Registered PC Connector user accounts. PII (email, displayName) is strictly isolated to the owning user and the verified admin (saiedahammad14@gmail.com)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Read-only admin allowlist documents managed via Firebase Console."
+    },
+    "/test/connection": {
+      "schema": "string",
+      "description": "Startup connectivity probe path."
+    }
+  }
+}

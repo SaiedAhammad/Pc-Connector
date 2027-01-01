@@ -41,10 +41,15 @@ import com.pcconnector.app.R
 @Composable
 fun MoreScreen(
     state: MainUiState,
+    userEmail: String,
+    userName: String,
+    onEditAccount: () -> Unit,
     onLanguageChange: (String) -> Unit,
     onThemeChange: (String) -> Unit,
     onForgetPc: (String) -> Unit,
-    onCheckForUpdates: () -> Unit
+    onCheckForUpdates: () -> Unit,
+    onOpenGuide: (String) -> Unit,
+    onResetGuides: () -> Unit
 ) {
     val context = LocalContext.current
     val bn = state.language == "bn"
@@ -60,6 +65,75 @@ fun MoreScreen(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
+
+        // Creator Profile (Circular Photo + Dua Request + Copyright)
+        CreatorCreditCard(bn = bn)
+
+        // Logged-in User Account Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (bn) "ব্যবহারকারীর অ্যাকাউন্ট" else "User Account",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (userEmail.isNotBlank()) "$userName · $userEmail"
+                        else if (bn) "এখনো লগইন করা হয়নি" else "Not logged in yet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(onClick = onEditAccount) {
+                    Text(
+                        if (userEmail.isNotBlank()) (if (bn) "পরিবর্তন" else "Edit")
+                        else (if (bn) "লগইন" else "Login")
+                    )
+                }
+            }
+        }
+
+        // Instructions / Help Menu (Bangla guides for every single section)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (bn) "ব্যবহার নির্দেশনা (কোনটা কীভাবে কাজ করে)" else "Instructions & Guides",
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (bn) {
+                        "যেকোনো অপশনে চাপ দিলে বাংলায় ধাপে ধাপে নিয়ম দেখতে পারবেন।"
+                    } else {
+                        "Tap any section below to view its step-by-step guide."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AppGuides.allSections.forEach { section ->
+                    OutlinedButton(
+                        onClick = { onOpenGuide(section.key) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (bn) "ℹ️ ${section.titleBn}" else "ℹ️ ${section.titleEn}")
+                    }
+                }
+                TextButton(
+                    onClick = onResetGuides,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(if (bn) "সব পপআপ নির্দেশনা আবার দেখুন" else "Reset All Guide Popups")
+                }
+            }
+        }
 
         // App Updates Card
         val info = state.updateInfo

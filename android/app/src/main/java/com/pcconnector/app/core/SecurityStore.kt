@@ -55,6 +55,38 @@ class SecurityStore(context: Context) {
         get() = prefs.getString("last_manual_ip", "") ?: ""
         set(value) = prefs.edit().putString("last_manual_ip", value.trim()).apply()
 
+    var hasSeenWelcomeGuide: Boolean
+        get() = prefs.getBoolean("seen_welcome_guide_v1", false)
+        set(value) = prefs.edit().putBoolean("seen_welcome_guide_v1", value).apply()
+
+    var userEmail: String
+        get() = prefs.getString("user_email", "") ?: ""
+        set(value) = prefs.edit().putString("user_email", value.trim()).apply()
+
+    var userName: String
+        get() = prefs.getString("user_name", "") ?: ""
+        set(value) = prefs.edit().putString("user_name", value.trim()).apply()
+
+    var userAccountConfirmed: Boolean
+        get() = prefs.getBoolean("user_account_confirmed", false)
+        set(value) = prefs.edit().putBoolean("user_account_confirmed", value).apply()
+
+    fun hasSeenTabGuide(tabKey: String): Boolean =
+        prefs.getBoolean("seen_tab_guide_$tabKey", false)
+
+    fun markTabGuideSeen(tabKey: String) {
+        prefs.edit().putBoolean("seen_tab_guide_$tabKey", true).apply()
+    }
+
+    fun resetAllGuides() {
+        val editor = prefs.edit()
+        editor.putBoolean("seen_welcome_guide_v1", false)
+        listOf("connect", "input", "files", "remote", "tools", "settings").forEach {
+            editor.putBoolean("seen_tab_guide_$it", false)
+        }
+        editor.apply()
+    }
+
     fun getTrustedPcs(): List<TrustedPc> {
         val raw = prefs.getString("trusted_pcs", "[]") ?: "[]"
         val arr = try {

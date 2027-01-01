@@ -78,8 +78,12 @@ data class MainUiState(
     val pcRamTotalGb: Double = 0.0,
     val pcDiskFreeGb: Double = 0.0,
     val audioStreaming: Boolean = false,
+    val mutePcWhileStreaming: Boolean = true,
+    val audioError: String = "",
+    val bluetoothAudioActive: Boolean = false,
     val screenStreaming: Boolean = false,
     val screenFrameBytes: ByteArray? = null,
+    val fullscreenMode: String = "", // "" | "screen" | "gamepad"
     val activeTab: Int = 0
 )
 
@@ -404,16 +408,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleAudioStream(enabled: Boolean) {
-        _state.update { it.copy(audioStreaming = enabled) }
-        client.setAudioStreaming(enabled)
+        val bt = client.isBluetoothAudioConnected()
+        _state.update {
+            it.copy(
+                audioStreaming = enabled,
+                audioError = if (enabled) "" else it.audioError,
+                bluetoothAudioActive = bt
+            )
+        }
+        client.setAudioStreaming(enabled, mutePc = _state.value.mutePcWhileStreaming)
+    }
+
+    fun setMutePcWhileStreaming(mute: Boolean) {
+        _state.update { it.copy(mutePcWhileStreaming = mute) }
+        if (_state.value.audioStreaming) {
+            client.setAudioStreaming(true, mutePc = mute)
+        }
     }
 
     fun toggleScreenStream(enabled: Boolean) {
-        _state.update { it.copy(screenStreaming = enabled, screenFrameBytes = if (enabled) it.screenFrameBytes else null) }
+        _state.update {
+            it.copy(
+                screenStreaming = enabled,
+                screenFrameBytes = if (enabled) it.screenFrameBytes else null,
+                fullscreenMode = if (!enabled && it.fullscreenMode == "screen") "" else it.fullscreenMode
+            )
+        }
         client.setScreenStreaming(enabled)
     }
 
+    fun setFullscreenMode(mode: String) {
+        if (mode == "screen" && !_state.value.screenStreaming && _state.value.phase == ConnectionPhase.AUTHENTICATED) {
+            _state.update { it.copy(screenStreaming = true, fullscreenMode = mode) }
+            client.setScreenStreaming(true)
+        } else {
+            _state.update { it.copy(fullscreenMode = mode) }
+        }
+    }
+
     fun refreshSysStats() {
+        _state.update { it.copy(bluetoothAudioActive = client.isBluetoothAudioConnected()) }
         client.requestSysStats()
     }
 
@@ -487,7 +521,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         phase = ConnectionPhase.DISCONNECTED,
                         audioStreaming = false,
+                        audioError = "",
                         screenStreaming = false,
+                        fullscreenMode = "",
                         errorMessage = "Laptop rejected connection (${event.reason})"
                     )
                 }
@@ -501,8 +537,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         phase = ConnectionPhase.DISCONNECTED,
                         statusMessage = "",
                         audioStreaming = false,
+                        audioError = "",
                         screenStreaming = false,
                         screenFrameBytes = null,
+                        fullscreenMode = "",
                         errorMessage = if (event.message == "Disconnected") "" else event.message
                     )
                 }
@@ -560,6 +598,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pcRamTotalGb = event.ramTotalGb,
                         pcDiskFreeGb = event.diskFreeGb,
                         audioStreaming = event.audioStreaming,
+                        audioError = event.audioError,
+                        bluetoothAudioActive = client.isBluetoothAudioConnected(),
                         screenStreaming = event.screenStreaming
                     )
                 }

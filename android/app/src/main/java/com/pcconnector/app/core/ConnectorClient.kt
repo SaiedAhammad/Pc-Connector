@@ -1,12 +1,18 @@
 package com.pcconnector.app.core
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
+import com.pcconnector.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +39,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -77,6 +84,7 @@ sealed class ConnectionEvent {
         val diskTotalGb: Double,
         val osVersion: String,
         val audioStreaming: Boolean,
+        val audioError: String,
         val screenStreaming: Boolean
     ) : ConnectionEvent()
     data class ScreenFrameReceived(val jpegBytes: ByteArray) : ConnectionEvent()
@@ -89,7 +97,8 @@ class ConnectorClient(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
-    private val audioPlayer = AudioPlayerEngine()
+    private val audioPlayer = AudioPlayerEngine(context)
+    private val connectionEpoch = AtomicInteger(0)
 
     private var socket: SSLSocket? = null
     private var input: DataInputStream? = null
@@ -128,7 +137,8 @@ class ConnectorClient(
         port: Int = Protocol.TLS_PORT,
         expectedFingerprint: String? = null
     ) {
-        disconnect(silent = true)
+        val myEpoch = connectionEpoch.incrementAndGet()
+        closeCurrentSocketInternal()
         pendingExpectedFingerprint = expectedFingerprint?.let { Protocol.normalizeFingerprint(it) }?.ifBlank { null }
 
         scope.launch {
@@ -151,11 +161,22 @@ class ConnectorClient(
                 val sslContext = SSLContext.getInstance("TLS")
                 sslContext.init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
                 val sslSocket = sslContext.socketFactory.createSocket() as SSLSocket
+                sslSocket.keepAlive = true
+                sslSocket.tcpNoDelay = true
                 sslSocket.connect(InetSocketAddress(ip.trim(), port), 6000)
+                if (connectionEpoch.get() != myEpoch) {
+                    runCatching { sslSocket.close() }
+                    return@launch
+                }
                 sslSocket.enabledProtocols = sslSocket.supportedProtocols.filter {
                     it == "TLSv1.3" || it == "TLSv1.2"
                 }.toTypedArray().ifEmpty { sslSocket.supportedProtocols }
                 sslSocket.startHandshake()
+
+                if (connectionEpoch.get() != myEpoch) {
+                    runCatching { sslSocket.close() }
+                    return@launch
+                }
 
                 val serverCert = sslSocket.session.peerCertificates.firstOrNull() as? X509Certificate
                     ?: throw IOException("Unable to inspect server certificate")
@@ -167,8 +188,8 @@ class ConnectorClient(
                 input = DataInputStream(BufferedInputStream(sslSocket.inputStream, 65536))
                 output = DataOutputStream(BufferedOutputStream(sslSocket.outputStream, 65536))
 
-                readJob = scope.launch { readLoop() }
-                pingJob = scope.launch { pingLoop() }
+                readJob = scope.launch { readLoop(myEpoch) }
+                pingJob = scope.launch { pingLoop(myEpoch) }
 
                 sendRawJson(
                     Protocol.TYPE_HELLO,
@@ -180,8 +201,10 @@ class ConnectorClient(
                     }
                 )
             } catch (e: Exception) {
-                disconnect(silent = true)
-                onEvent(ConnectionEvent.Disconnected(e.message ?: "Connection failed"))
+                if (connectionEpoch.get() == myEpoch) {
+                    closeCurrentSocketInternal()
+                    onEvent(ConnectionEvent.Disconnected(e.message ?: "Connection failed"))
+                }
             }
         }
     }
@@ -567,13 +590,18 @@ class ConnectorClient(
         }
     }
 
-    fun setAudioStreaming(enabled: Boolean) {
+    fun isBluetoothAudioConnected(): Boolean = audioPlayer.isBluetoothConnected()
+
+    fun setAudioStreaming(enabled: Boolean, mutePc: Boolean = true) {
         if (!isAuthenticated) return
         if (enabled) audioPlayer.start() else audioPlayer.stop()
         scope.launch {
             sendSafeJson(
                 Protocol.TYPE_AUDIO_CONTROL,
-                JSONObject().apply { put("enabled", enabled) }
+                JSONObject().apply {
+                    put("enabled", enabled)
+                    put("mutePc", mutePc)
+                }
             )
         }
     }
@@ -633,7 +661,15 @@ class ConnectorClient(
     }
 
     fun disconnect(silent: Boolean = false) {
+        connectionEpoch.incrementAndGet()
         val wasConnected = socket != null
+        closeCurrentSocketInternal()
+        if (!silent && wasConnected) {
+            onEvent(ConnectionEvent.Disconnected("Disconnected"))
+        }
+    }
+
+    private fun closeCurrentSocketInternal() {
         isAuthenticated = false
         audioPlayer.stop()
         pingJob?.cancel()
@@ -652,28 +688,27 @@ class ConnectorClient(
             }
         }
         incomingFiles.clear()
-        if (!silent && wasConnected) {
-            onEvent(ConnectionEvent.Disconnected("Disconnected"))
-        }
     }
 
-    private suspend fun pingLoop() {
-        while (scope.isActive && socket != null) {
+    private suspend fun pingLoop(myEpoch: Int) {
+        while (scope.isActive && connectionEpoch.get() == myEpoch && socket != null) {
             delay(10_000)
+            if (connectionEpoch.get() != myEpoch) break
             sendSafeJson(Protocol.TYPE_PING, JSONObject().apply { put("ts", System.currentTimeMillis()) })
         }
     }
 
-    private suspend fun readLoop() {
+    private suspend fun readLoop(myEpoch: Int) {
         try {
-            while (scope.isActive) {
+            while (scope.isActive && connectionEpoch.get() == myEpoch) {
                 val inp = input ?: break
                 val frame = Protocol.readFrame(inp)
+                if (connectionEpoch.get() != myEpoch) break
                 handleFrame(frame)
             }
         } catch (e: Exception) {
-            if (socket != null) {
-                disconnect(silent = true)
+            if (connectionEpoch.get() == myEpoch && socket != null) {
+                closeCurrentSocketInternal()
                 onEvent(ConnectionEvent.Disconnected(e.message ?: "Connection lost"))
             }
         }
@@ -841,6 +876,7 @@ class ConnectorClient(
                         diskTotalGb = j.optDouble("diskTotalGb", 0.0),
                         osVersion = j.optString("osVersion", ""),
                         audioStreaming = j.optBoolean("audioStreaming", false),
+                        audioError = j.optString("audioError", ""),
                         screenStreaming = j.optBoolean("screenStreaming", false)
                     )
                 )
@@ -944,6 +980,9 @@ class ConnectorClient(
                     )
                 )
             )
+            if (verified) {
+                showFileReceivedNotification(file.fileName, file.mediaUri, file.mimeType)
+            }
         } catch (e: Exception) {
             onEvent(
                 ConnectionEvent.TransferUpdated(
@@ -951,6 +990,44 @@ class ConnectorClient(
                 )
             )
         }
+    }
+
+    private fun showFileReceivedNotification(fileName: String, uri: Uri?, mimeType: String) {
+        val channelId = "pc_connector_files"
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val isBangla = store.language == "bn"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    channelId,
+                    if (isBangla) "আগত ফাইল" else "Received Files",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
+        }
+        val viewIntent = if (uri != null) {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            fileName.hashCode(),
+            viewIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_pc_connector_logo)
+            .setContentTitle(if (isBangla) "ল্যাপটপ থেকে নতুন ফাইল এসেছে" else "New file from laptop")
+            .setContentText(fileName)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        runCatching { nm.notify((System.currentTimeMillis() and 0xFFFF).toInt(), notif) }
     }
 
     private fun createDownloadStream(fileName: String, mimeType: String): Triple<OutputStream, Uri?, File?> {

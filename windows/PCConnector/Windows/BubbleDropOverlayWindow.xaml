@@ -5,41 +5,80 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
+        ShowActivated="False"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="310"
-        Height="118">
-    <Border x:Name="Card"
-            Margin="10"
-            Padding="16,12"
-            CornerRadius="18"
-            Background="#EE0F172A"
-            BorderBrush="#60A5FA"
-            BorderThickness="1.5"
-            RenderTransformOrigin="0.5,0.5">
-        <Border.RenderTransform>
-            <TransformGroup>
-                <ScaleTransform x:Name="CardScale" ScaleX="0.7" ScaleY="0.7"/>
-                <TranslateTransform x:Name="CardShift" X="120" Y="0"/>
-            </TransformGroup>
-        </Border.RenderTransform>
-        <StackPanel VerticalAlignment="Center">
-            <TextBlock x:Name="HeaderText"
-                       Text="Bubble Drop"
-                       Foreground="#93C5FD"
-                       FontSize="11"
-                       FontWeight="SemiBold"/>
-            <TextBlock x:Name="FileNameText"
-                       Text="file.png"
-                       Foreground="#FFFFFF"
-                       FontSize="15"
-                       FontWeight="Bold"
-                       TextTrimming="CharacterEllipsis"
-                       Margin="0,3,0,2"/>
-            <TextBlock x:Name="HintText"
-                       Text="Release on phone to drop"
-                       Foreground="#CBD5E1"
-                       FontSize="12"/>
-        </StackPanel>
-    </Border>
+        Width="350"
+        Height="148">
+    <Grid>
+        <!-- Outer liquid glow wave ring -->
+        <Border x:Name="RippleRing"
+                Margin="6"
+                CornerRadius="26"
+                BorderThickness="3"
+                BorderBrush="#6638BDF8"
+                Background="#220EA5E9"
+                RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="RippleScale" ScaleX="0.85" ScaleY="0.85"/>
+            </Border.RenderTransform>
+        </Border>
+
+        <!-- Main floating Bubble Drop glass card -->
+        <Border x:Name="Card"
+                Margin="16"
+                Padding="18,14"
+                CornerRadius="22"
+                BorderThickness="2"
+                RenderTransformOrigin="0.5,0.5">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#F2071A33" Offset="0"/>
+                    <GradientStop Color="#F00B2F59" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+            <Border.BorderBrush>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#38BDF8" Offset="0"/>
+                    <GradientStop Color="#4ADE80" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.BorderBrush>
+            <Border.Effect>
+                <DropShadowEffect Color="#38BDF8" BlurRadius="24" ShadowDepth="0" Opacity="0.7"/>
+            </Border.Effect>
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="CardScale" ScaleX="0.75" ScaleY="0.75"/>
+                    <TranslateTransform x:Name="CardShift" X="140" Y="0"/>
+                </TransformGroup>
+            </Border.RenderTransform>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="HeaderText"
+                           Text="Bubble Drop"
+                           Foreground="#7DD3FC"
+                           FontSize="11.5"
+                           FontWeight="Bold"/>
+                <TextBlock x:Name="FileNameText"
+                           Text="file.png"
+                           Foreground="#FFFFFF"
+                           FontSize="16"
+                           FontWeight="Bold"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="0,4,0,4"/>
+                <ProgressBar x:Name="DropProgress"
+                             Height="5"
+                             Minimum="0"
+                             Maximum="100"
+                             Value="0"
+                             Foreground="#38BDF8"
+                             Background="#33FFFFFF"
+                             BorderThickness="0"
+                             Margin="0,0,0,4"/>
+                <TextBlock x:Name="HintText"
+                           Text="Release on phone to drop"
+                           Foreground="#BAE6FD"
+                           FontSize="12"/>
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>
