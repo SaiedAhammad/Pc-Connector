@@ -1,0 +1,6 @@
+{
+  "name": "PC Connector",
+  "description": "Free, open-source Android and Windows 10 PC Connector suite with shared TLS protocol, Bubble Drop file transfer, remote input, GitHub Actions CI, and bilingual Bangla/English interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

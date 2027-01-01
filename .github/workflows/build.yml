@@ -1,0 +1,245 @@
+name: Build PC Connector (Android APK + Windows 10/11 Installer + Smart Download Page)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish artifacts to GitHub Release'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      release_tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  icons:
+    name: Generate App Icons from SVG Logo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SVG and ICO tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin python3-pil
+
+      - name: Generate Android PNG launcher icons and Windows ICO
+        run: |
+          set -euo pipefail
+          mkdir -p generated-icons/windows
+          for spec in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            density="${spec%%:*}"
+            size="${spec##*:}"
+            out_dir="generated-icons/android/mipmap-${density}"
+            mkdir -p "${out_dir}"
+            rsvg-convert -w "${size}" -h "${size}" assets/logo.svg -o "${out_dir}/ic_launcher.png"
+            rsvg-convert -w "${size}" -h "${size}" assets/logo.svg -o "${out_dir}/ic_launcher_round.png"
+          done
+
+          # Generate multi-resolution Windows .ico (16, 24, 32, 48, 64, 128, 256)
+          rsvg-convert -w 256 -h 256 assets/logo.svg -o generated-icons/windows/logo_256.png
+          python3 - <<'PY'
+          from PIL import Image
+          img = Image.open("generated-icons/windows/logo_256.png").convert("RGBA")
+          sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+          img.save("generated-icons/windows/PCConnector.ico", format="ICO", sizes=sizes)
+          PY
+
+      - name: Upload generated icons
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-icons
+          path: generated-icons
+
+  build-android:
+    name: Build Android APK
+    needs: icons
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download generated icons
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-icons
+          path: generated-icons
+
+      - name: Copy generated launcher icons into Android resources
+        run: |
+          cp -r generated-icons/android/* android/app/src/main/res/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up pinned Gradle (no committed wrapper jar needed)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Decode release keystore from GitHub Secrets (if configured)
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > android/app/release.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Building debug-signed APK for testing."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Android APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            gradle --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../PCConnector.apk
+          else
+            gradle --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../PCConnector.apk
+          fi
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCConnector-Android-APK
+          path: PCConnector.apk
+
+  build-windows:
+    name: Build Windows 10/11 x64 Installer (.exe)
+    needs: icons
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download generated icons
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-icons
+          path: generated-icons
+
+      - name: Copy Windows .ico into WPF project
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows/PCConnector/Assets | Out-Null
+          Copy-Item generated-icons/windows/PCConnector.ico windows/PCConnector/Assets/PCConnector.ico -Force
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish self-contained win-x64 WPF application
+        working-directory: windows/PCConnector
+        run: |
+          dotnet publish PCConnector.csproj -c Release -r win-x64 --self-contained true -o ../publish
+
+      - name: Install Inno Setup (if missing)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Inno Setup Installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "iscc" }
+          & $iscc "windows/installer/PCConnector.iss"
+          Copy-Item "windows/installer/output/PCConnector-Setup-x64.exe" "PCConnector-Setup-x64.exe" -Force
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCConnector-Windows-Installer
+          path: PCConnector-Setup-x64.exe
+
+  release:
+    name: Publish GitHub Release
+    needs: [ build-android, build-windows ]
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: PCConnector-Android-APK
+          path: dist
+
+      - name: Download Windows Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: PCConnector-Windows-Installer
+          path: dist
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag || 'v1.0.0' }}
+          name: PC Connector ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag || 'v1.0.0' }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            dist/PCConnector.apk
+            dist/PCConnector-Setup-x64.exe
+
+  deploy-download-page:
+    name: Deploy Smart Auto-Detect Download Page (GitHub Pages)
+    needs: [ release ]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare smart download site
+        run: |
+          mkdir -p _site
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO="${GITHUB_REPOSITORY##*/}"
+          sed -e "s/__GITHUB_OWNER__/${OWNER}/g" -e "s/__GITHUB_REPO__/${REPO}/g" download/index.html > _site/index.html
+          cp assets/logo.svg _site/logo.svg
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

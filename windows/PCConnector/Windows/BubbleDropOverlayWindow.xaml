@@ -1,0 +1,45 @@
+<Window x:Class="PCConnector.Windows.BubbleDropOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Width="310"
+        Height="118">
+    <Border x:Name="Card"
+            Margin="10"
+            Padding="16,12"
+            CornerRadius="18"
+            Background="#EE0F172A"
+            BorderBrush="#60A5FA"
+            BorderThickness="1.5"
+            RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="CardScale" ScaleX="0.7" ScaleY="0.7"/>
+                <TranslateTransform x:Name="CardShift" X="120" Y="0"/>
+            </TransformGroup>
+        </Border.RenderTransform>
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="HeaderText"
+                       Text="Bubble Drop"
+                       Foreground="#93C5FD"
+                       FontSize="11"
+                       FontWeight="SemiBold"/>
+            <TextBlock x:Name="FileNameText"
+                       Text="file.png"
+                       Foreground="#FFFFFF"
+                       FontSize="15"
+                       FontWeight="Bold"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="0,3,0,2"/>
+            <TextBlock x:Name="HintText"
+                       Text="Release on phone to drop"
+                       Foreground="#CBD5E1"
+                       FontSize="12"/>
+        </StackPanel>
+    </Border>
+</Window>

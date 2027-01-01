@@ -1,0 +1,64 @@
+<resources>
+    <string name="app_name">PC Connector</string>
+    <string name="tab_connect">সংযোগ</string>
+    <string name="tab_input">মাউস</string>
+    <string name="tab_files">ফাইল</string>
+    <string name="tab_more">আরও</string>
+
+    <string name="scan_pcs">নেটওয়ার্ক স্ক্যান</string>
+    <string name="scanning">খোঁজা হচ্ছে…</string>
+    <string name="discovered_pcs">পাওয়া Windows PC</string>
+    <string name="no_pcs_found">এখনো কোনো PC পাওয়া যায়নি। আপনার Windows 10 ল্যাপটপে PC Connector চালু রাখুন, একই Wi-Fi / Hotspot / USB Tethering ব্যবহার করুন, অথবা নিচে IP লিখুন।</string>
+    <string name="manual_ip_label">ম্যানুয়াল IP ঠিকানা</string>
+    <string name="manual_ip_hint">যেমন: 192.168.1.10</string>
+    <string name="connect">কানেক্ট করুন</string>
+    <string name="disconnect">বিচ্ছিন্ন করুন</string>
+    <string name="waiting_accept">ল্যাপটপে Accept বাটনে ক্লিক করার অপেক্ষায়…</string>
+    <string name="status_connected">সংযুক্ত ও যাচাইকৃত</string>
+    <string name="status_disconnected">সংযুক্ত নয়</string>
+    <string name="pair_title">PC পেয়ার করুন</string>
+    <string name="pin_label">৬-অঙ্কের পেয়ারিং কোড</string>
+    <string name="password_label">PC পাসওয়ার্ড</string>
+    <string name="qr_payload_label">অথবা ল্যাপটপের QR JSON পেস্ট করুন</string>
+    <string name="pair_and_connect">পেয়ার ও কানেক্ট অনুরোধ</string>
+    <string name="cancel">বাতিল</string>
+    <string name="fingerprint_label">TLS ফিঙ্গারপ্রিন্ট</string>
+    <string name="paired_badge">পেয়ার্ড</string>
+    <string name="network_tips_title">সংযোগের সহজ নিয়ম</string>
+    <string name="network_tips_body">একই Wi-Fi, ফোনের Hotspot, অথবা USB Tethering — তিনটিই কাজ করবে। ফায়ারওয়াল স্ক্যান আটকালে Windows অ্যাপে দেখানো IP লিখুন।</string>
+
+    <string name="need_connection">আগে ল্যাপটপের সাথে পেয়ার করে Accept করুন। নিরাপত্তা কারণে এর আগে কোনো কন্ট্রোল কাজ করবে না।</string>
+    <string name="touchpad_hint">১ আঙুল: নাড়ানো ও ক্লিক · ২ আঙুল: স্ক্রল ও রাইট-ক্লিক · ৩ আঙুল: Alt-Tab</string>
+    <string name="left_click">বাম</string>
+    <string name="right_click">ডান</string>
+    <string name="left_handed_mode">বাম-হাতি মাউস</string>
+    <string name="sensitivity">পয়েন্টারের গতি</string>
+    <string name="type_text_hint">PC-তে পাঠাতে বাংলা বা ইংরেজি লিখুন…</string>
+    <string name="send">পাঠান</string>
+    <string name="shortcuts_label">দ্রুত কী</string>
+
+    <string name="pick_file">ফাইল পাঠান</string>
+    <string name="bubble_drop_title">Bubble Drop</string>
+    <string name="bubble_drop_hint">নিচের যেকোনো ফাইল চেপে ধরে স্ক্রিনের ডান বা উপরের কিনারায় টেনে নিন। ল্যাপটপে প্রিভিউ দেখাবে — ছেড়ে দিলে যাবে, পিছিয়ে আনলে বাতিল হবে।</string>
+    <string name="bubble_release_to_send">ছেড়ে দিলেই PC-তে যাবে!</string>
+    <string name="bubble_pull_back_cancel">পিছিয়ে আনলে বাতিল হবে</string>
+    <string name="send_note_title">PC-তে নোট পাঠান</string>
+    <string name="note_hint">ছোট নোট বা লিংক লিখুন…</string>
+    <string name="pc_files_title">ল্যাপটপের ফাইল</string>
+    <string name="refresh">রিফ্রেশ</string>
+    <string name="no_staged_files">“ফাইল যোগ করুন” চাপুন অথবা অন্য যেকোনো অ্যাপ থেকে Share করুন।</string>
+    <string name="add_file">ফাইল যোগ করুন</string>
+    <string name="recent_transfers">ট্রান্সফার তালিকা</string>
+    <string name="send_now">এখনই পাঠান</string>
+
+    <string name="settings_title">সেটিংস</string>
+    <string name="language_label">ভাষা</string>
+    <string name="theme_label">থিম</string>
+    <string name="theme_light">হালকা (Light)</string>
+    <string name="theme_dark">গাঢ় (Dark)</string>
+    <string name="theme_system">সিস্টেম</string>
+    <string name="trusted_pcs_title">বিশ্বস্ত PC (পিন করা সার্টিফিকেট)</string>
+    <string name="forget">মুছে ফেলুন</string>
+    <string name="no_trusted_pcs">এখনো কোনো PC পেয়ার করা নেই।</string>
+    <string name="roadmap_title">পরবর্তী অংশ (আইটেম ৭–১৫)</string>
+</resources>

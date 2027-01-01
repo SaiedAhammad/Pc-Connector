@@ -1,0 +1,368 @@
+package com.pcconnector.app.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.pcconnector.app.core.ConnectionEvent
+import com.pcconnector.app.core.ConnectorClient
+import com.pcconnector.app.core.DiscoveredPc
+import com.pcconnector.app.core.DiscoveryClient
+import com.pcconnector.app.core.PcFileEntry
+import com.pcconnector.app.core.Protocol
+import com.pcconnector.app.core.SecurityStore
+import com.pcconnector.app.core.TransferItem
+import com.pcconnector.app.core.TrustedPc
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
+
+data class StagedFile(
+    val id: String,
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val mimeType: String,
+    val fromShare: Boolean = false
+)
+
+enum class ConnectionPhase {
+    DISCONNECTED,
+    CONNECTING,
+    NEEDS_PAIRING,
+    WAITING_ACCEPT,
+    AUTHENTICATED
+}
+
+data class MainUiState(
+    val phase: ConnectionPhase = ConnectionPhase.DISCONNECTED,
+    val isScanning: Boolean = false,
+    val discoveredPcs: List<DiscoveredPc> = emptyList(),
+    val trustedPcs: List<TrustedPc> = emptyList(),
+    val manualIp: String = "",
+    val activePcName: String = "",
+    val activePcId: String = "",
+    val activeIp: String = "",
+    val activeFingerprint: String = "",
+    val requiresPassword: Boolean = false,
+    val statusMessage: String = "",
+    val errorMessage: String = "",
+    val leftHandedMouse: Boolean = false,
+    val pointerSensitivity: Float = 1.5f,
+    val language: String = "bn",
+    val themeMode: String = "system",
+    val stagedFiles: List<StagedFile> = emptyList(),
+    val transfers: List<TransferItem> = emptyList(),
+    val pcPath: String = "",
+    val pcFiles: List<PcFileEntry> = emptyList(),
+    val receivedNotes: List<String> = emptyList(),
+    val activeTab: Int = 0
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    val store = SecurityStore(application)
+    private val discovery = DiscoveryClient(application)
+    val client = ConnectorClient(application, store, ::handleConnectionEvent)
+
+    private val _state = MutableStateFlow(
+        MainUiState(
+            manualIp = store.lastManualIp,
+            trustedPcs = store.getTrustedPcs(),
+            leftHandedMouse = store.leftHandedMouse,
+            pointerSensitivity = store.pointerSensitivity,
+            language = store.language,
+            themeMode = store.themeMode
+        )
+    )
+    val state: StateFlow<MainUiState> = _state.asStateFlow()
+
+    init {
+        scanNetwork()
+    }
+
+    fun selectTab(index: Int) {
+        _state.update { it.copy(activeTab = index) }
+        if (index == 2 && _state.value.phase == ConnectionPhase.AUTHENTICATED && _state.value.pcFiles.isEmpty()) {
+            client.requestPcFiles("")
+        }
+    }
+
+    fun updateManualIp(ip: String) {
+        store.lastManualIp = ip
+        _state.update { it.copy(manualIp = ip, errorMessage = "") }
+    }
+
+    fun scanNetwork() {
+        if (_state.value.isScanning) return
+        _state.update { it.copy(isScanning = true, errorMessage = "") }
+        viewModelScope.launch {
+            val found = discovery.discover(store.deviceId, store.deviceName)
+            _state.update { it.copy(isScanning = false, discoveredPcs = found) }
+        }
+    }
+
+    fun connectToDiscovered(pc: DiscoveredPc) {
+        val trusted = store.getTrustedPcById(pc.pcId)
+        _state.update {
+            it.copy(
+                phase = ConnectionPhase.CONNECTING,
+                activePcId = pc.pcId,
+                activePcName = pc.pcName,
+                activeIp = pc.ip,
+                activeFingerprint = pc.fingerprint,
+                requiresPassword = pc.requiresPassword,
+                errorMessage = "",
+                statusMessage = ""
+            )
+        }
+        client.connect(pc.ip, pc.tlsPort, expectedFingerprint = trusted?.fingerprint ?: pc.fingerprint)
+    }
+
+    fun connectToManualIp(ipRaw: String) {
+        val ip = ipRaw.trim()
+        if (ip.isBlank()) return
+        store.lastManualIp = ip
+        val trusted = store.getTrustedPcByIp(ip)
+        _state.update {
+            it.copy(
+                phase = ConnectionPhase.CONNECTING,
+                activeIp = ip,
+                activePcName = trusted?.pcName ?: ip,
+                errorMessage = "",
+                statusMessage = ""
+            )
+        }
+        client.connect(ip, trusted?.tlsPort ?: Protocol.TLS_PORT, expectedFingerprint = trusted?.fingerprint)
+    }
+
+    fun connectToTrusted(pc: TrustedPc) {
+        _state.update {
+            it.copy(
+                phase = ConnectionPhase.CONNECTING,
+                activePcId = pc.pcId,
+                activePcName = pc.pcName,
+                activeIp = pc.lastIp,
+                activeFingerprint = pc.fingerprint,
+                errorMessage = "",
+                statusMessage = ""
+            )
+        }
+        client.connect(pc.lastIp, pc.tlsPort, expectedFingerprint = pc.fingerprint)
+    }
+
+    fun submitPairing(pin: String, password: String, qrJsonRaw: String) {
+        var finalPin = pin.trim()
+        var finalPassword = password
+        var method = if (finalPin.isNotBlank()) "pin" else "password"
+
+        if (qrJsonRaw.isNotBlank()) {
+            try {
+                val qr = JSONObject(qrJsonRaw.trim())
+                if (qr.has("pin")) finalPin = qr.optString("pin")
+                if (qr.has("password")) finalPassword = qr.optString("password")
+                method = "qr"
+            } catch (_: Exception) {
+                _state.update { it.copy(errorMessage = "Invalid QR JSON format") }
+                return
+            }
+        }
+        _state.update { it.copy(errorMessage = "") }
+        client.sendPairRequest(finalPin, finalPassword, method)
+    }
+
+    fun disconnect() {
+        client.disconnect(silent = false)
+    }
+
+    fun forgetPc(pcId: String) {
+        store.removeTrustedPc(pcId)
+        _state.update { it.copy(trustedPcs = store.getTrustedPcs()) }
+    }
+
+    fun setLeftHandedMouse(enabled: Boolean) {
+        store.leftHandedMouse = enabled
+        _state.update { it.copy(leftHandedMouse = enabled) }
+    }
+
+    fun setPointerSensitivity(value: Float) {
+        store.pointerSensitivity = value
+        _state.update { it.copy(pointerSensitivity = value) }
+    }
+
+    fun setLanguage(lang: String) {
+        store.language = lang
+        _state.update { it.copy(language = lang) }
+    }
+
+    fun setThemeMode(mode: String) {
+        store.themeMode = mode
+        _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun stageFile(uri: Uri, fromShare: Boolean = false) {
+        val meta = client.resolveUriMetadata(uri)
+        val item = StagedFile(
+            id = UUID.randomUUID().toString(),
+            uri = uri,
+            name = meta.first,
+            size = meta.second,
+            mimeType = meta.third,
+            fromShare = fromShare
+        )
+        _state.update { st ->
+            st.copy(
+                stagedFiles = listOf(item) + st.stagedFiles.filterNot { it.uri == uri },
+                activeTab = if (fromShare) 2 else st.activeTab
+            )
+        }
+    }
+
+    fun removeStagedFile(id: String) {
+        _state.update { st -> st.copy(stagedFiles = st.stagedFiles.filterNot { it.id == id }) }
+    }
+
+    fun sendStagedFile(file: StagedFile, origin: String = "manual") {
+        client.sendFile(file.uri, origin = origin)
+    }
+
+    fun sendBubblePreview(file: StagedFile, edge: String, progress: Float) {
+        client.sendBubblePreview(file.id, file.name, file.size, file.mimeType, edge, progress)
+    }
+
+    fun commitBubbleDrop(file: StagedFile) {
+        client.sendBubbleCommit(file.id)
+        client.sendFile(file.uri, origin = "bubble_drop")
+    }
+
+    fun cancelBubbleDrop(file: StagedFile) {
+        client.sendBubbleCancel(file.id)
+    }
+
+    fun sendNote(text: String) {
+        if (text.isBlank()) return
+        client.sendNote(text)
+    }
+
+    fun refreshPcFiles(path: String = _state.value.pcPath) {
+        client.requestPcFiles(path)
+    }
+
+    fun pullPcFile(entry: PcFileEntry) {
+        if (entry.isDir) {
+            client.requestPcFiles(entry.fullPath)
+        } else {
+            client.requestPullPcFile(entry.fullPath)
+        }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(errorMessage = "") }
+    }
+
+    private fun handleConnectionEvent(event: ConnectionEvent) {
+        when (event) {
+            is ConnectionEvent.TlsConnected -> {
+                _state.update {
+                    it.copy(
+                        activePcId = event.pcId,
+                        activePcName = event.pcName,
+                        activeFingerprint = event.fingerprint,
+                        requiresPassword = event.requiresPassword,
+                        phase = if (event.paired) ConnectionPhase.WAITING_ACCEPT else ConnectionPhase.NEEDS_PAIRING,
+                        errorMessage = ""
+                    )
+                }
+            }
+
+            is ConnectionEvent.PairResult -> {
+                if (event.ok) {
+                    _state.update {
+                        it.copy(
+                            trustedPcs = store.getTrustedPcs(),
+                            phase = ConnectionPhase.WAITING_ACCEPT,
+                            errorMessage = ""
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            phase = ConnectionPhase.NEEDS_PAIRING,
+                            errorMessage = "Pairing failed: ${event.reason}"
+                        )
+                    }
+                }
+            }
+
+            is ConnectionEvent.WaitingAccept -> {
+                _state.update { it.copy(phase = ConnectionPhase.WAITING_ACCEPT) }
+            }
+
+            is ConnectionEvent.Authenticated -> {
+                _state.update {
+                    it.copy(
+                        phase = ConnectionPhase.AUTHENTICATED,
+                        activePcId = event.pcId,
+                        activePcName = event.pcName,
+                        trustedPcs = store.getTrustedPcs(),
+                        errorMessage = "",
+                        statusMessage = "Connected"
+                    )
+                }
+                client.requestPcFiles("")
+            }
+
+            is ConnectionEvent.Rejected -> {
+                _state.update {
+                    it.copy(
+                        phase = ConnectionPhase.DISCONNECTED,
+                        errorMessage = "Laptop rejected connection (${event.reason})"
+                    )
+                }
+                client.disconnect(silent = true)
+            }
+
+            is ConnectionEvent.Disconnected -> {
+                _state.update {
+                    it.copy(
+                        phase = ConnectionPhase.DISCONNECTED,
+                        statusMessage = "",
+                        errorMessage = if (event.message == "Disconnected") "" else event.message
+                    )
+                }
+            }
+
+            is ConnectionEvent.PcFilesLoaded -> {
+                _state.update { it.copy(pcPath = event.path, pcFiles = event.entries) }
+            }
+
+            is ConnectionEvent.NoteReceived -> {
+                _state.update { it.copy(receivedNotes = listOf(event.text) + it.receivedNotes) }
+            }
+
+            is ConnectionEvent.ErrorMessage -> {
+                _state.update { it.copy(errorMessage = event.message) }
+            }
+
+            is ConnectionEvent.TransferUpdated -> {
+                _state.update { st ->
+                    val existing = st.transfers.indexOfFirst { it.id == event.item.id }
+                    val updated = if (existing >= 0) {
+                        st.transfers.toMutableList().apply { set(existing, event.item) }
+                    } else {
+                        listOf(event.item) + st.transfers
+                    }
+                    st.copy(transfers = updated.take(30))
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        client.disconnect(silent = true)
+        super.onCleared()
+    }
+}

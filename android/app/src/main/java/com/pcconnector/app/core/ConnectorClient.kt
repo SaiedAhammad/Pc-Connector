@@ -1,0 +1,778 @@
+package com.pcconnector.app.core
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+data class PcFileEntry(
+    val name: String,
+    val fullPath: String,
+    val isDir: Boolean,
+    val size: Long,
+    val modifiedMs: Long
+)
+
+data class TransferItem(
+    val id: String,
+    val fileName: String,
+    val size: Long,
+    val direction: String, // "send" or "receive"
+    val progress: Float,
+    val status: String,    // "active", "done", "error", "cancelled"
+    val detail: String = ""
+)
+
+sealed class ConnectionEvent {
+    data class TlsConnected(val pcId: String, val pcName: String, val fingerprint: String, val paired: Boolean, val requiresPassword: Boolean) : ConnectionEvent()
+    data class PairResult(val ok: Boolean, val reason: String, val fingerprint: String) : ConnectionEvent()
+    data object WaitingAccept : ConnectionEvent()
+    data class Authenticated(val pcId: String, val pcName: String, val sessionId: String) : ConnectionEvent()
+    data class Rejected(val reason: String) : ConnectionEvent()
+    data class Disconnected(val message: String) : ConnectionEvent()
+    data class PcFilesLoaded(val path: String, val entries: List<PcFileEntry>) : ConnectionEvent()
+    data class NoteReceived(val text: String) : ConnectionEvent()
+    data class ErrorMessage(val message: String) : ConnectionEvent()
+    data class TransferUpdated(val item: TransferItem) : ConnectionEvent()
+}
+
+class ConnectorClient(
+    private val context: Context,
+    private val store: SecurityStore,
+    private val onEvent: (ConnectionEvent) -> Unit
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeMutex = Mutex()
+
+    private var socket: SSLSocket? = null
+    private var input: DataInputStream? = null
+    private var output: DataOutputStream? = null
+    private var readJob: Job? = null
+    private var pingJob: Job? = null
+
+    @Volatile var isAuthenticated: Boolean = false
+        private set
+    @Volatile var connectedPcId: String = ""
+        private set
+    @Volatile var connectedPcName: String = ""
+        private set
+    @Volatile var connectedIp: String = ""
+        private set
+    @Volatile var currentFingerprint: String = ""
+        private set
+    @Volatile private var pendingExpectedFingerprint: String? = null
+
+    private data class IncomingFile(
+        val id: String,
+        val fileName: String,
+        val size: Long,
+        val mimeType: String,
+        val outStream: OutputStream,
+        val mediaUri: Uri?,
+        val localFile: File?,
+        val digest: MessageDigest,
+        var receivedBytes: Long = 0L
+    )
+
+    private val incomingFiles = ConcurrentHashMap<String, IncomingFile>()
+
+    fun connect(
+        ip: String,
+        port: Int = Protocol.TLS_PORT,
+        expectedFingerprint: String? = null
+    ) {
+        disconnect(silent = true)
+        pendingExpectedFingerprint = expectedFingerprint?.let { Protocol.normalizeFingerprint(it) }?.ifBlank { null }
+
+        scope.launch {
+            try {
+                val trustManager = object : X509TrustManager {
+                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                        if (chain.isEmpty()) throw IOException("Server presented no TLS certificate")
+                        val fp = Protocol.certificateFingerprint(chain[0])
+                        currentFingerprint = fp
+                        val expected = pendingExpectedFingerprint
+                        if (!expected.isNullOrBlank() && expected != fp) {
+                            throw IOException("TLS certificate pin mismatch! Expected $expected but got $fp")
+                        }
+                    }
+
+                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                }
+
+                val sslContext = SSLContext.getInstance("TLS")
+                sslContext.init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+                val sslSocket = sslContext.socketFactory.createSocket() as SSLSocket
+                sslSocket.connect(InetSocketAddress(ip.trim(), port), 6000)
+                sslSocket.enabledProtocols = sslSocket.supportedProtocols.filter {
+                    it == "TLSv1.3" || it == "TLSv1.2"
+                }.toTypedArray().ifEmpty { sslSocket.supportedProtocols }
+                sslSocket.startHandshake()
+
+                val serverCert = sslSocket.session.peerCertificates.firstOrNull() as? X509Certificate
+                    ?: throw IOException("Unable to inspect server certificate")
+                val fingerprint = Protocol.certificateFingerprint(serverCert)
+                currentFingerprint = fingerprint
+                connectedIp = ip.trim()
+
+                socket = sslSocket
+                input = DataInputStream(BufferedInputStream(sslSocket.inputStream, 65536))
+                output = DataOutputStream(BufferedOutputStream(sslSocket.outputStream, 65536))
+
+                readJob = scope.launch { readLoop() }
+                pingJob = scope.launch { pingLoop() }
+
+                sendRawJson(
+                    Protocol.TYPE_HELLO,
+                    JSONObject().apply {
+                        put("deviceId", store.deviceId)
+                        put("deviceName", store.deviceName)
+                        put("appVersion", "1.0.0")
+                        put("language", store.language)
+                    }
+                )
+            } catch (e: Exception) {
+                disconnect(silent = true)
+                onEvent(ConnectionEvent.Disconnected(e.message ?: "Connection failed"))
+            }
+        }
+    }
+
+    fun sendPairRequest(pin: String, password: String, method: String) {
+        scope.launch {
+            try {
+                sendRawJson(
+                    Protocol.TYPE_PAIR_REQUEST,
+                    JSONObject().apply {
+                        put("deviceId", store.deviceId)
+                        put("deviceName", store.deviceName)
+                        put("pin", pin.trim())
+                        put("password", password)
+                        put("method", method)
+                    }
+                )
+            } catch (e: Exception) {
+                onEvent(ConnectionEvent.ErrorMessage(e.message ?: "Pair request failed"))
+            }
+        }
+    }
+
+    fun sendConnectRequest(token: String) {
+        onEvent(ConnectionEvent.WaitingAccept)
+        scope.launch {
+            try {
+                sendRawJson(
+                    Protocol.TYPE_CONNECT_REQUEST,
+                    JSONObject().apply {
+                        put("deviceId", store.deviceId)
+                        put("deviceName", store.deviceName)
+                        put("token", token)
+                    }
+                )
+            } catch (e: Exception) {
+                onEvent(ConnectionEvent.ErrorMessage(e.message ?: "Connect request failed"))
+            }
+        }
+    }
+
+    fun sendMouseMove(dx: Float, dy: Float, source: String = "touchpad") {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_MOUSE_MOVE,
+                JSONObject().apply {
+                    put("dx", dx.toDouble())
+                    put("dy", dy.toDouble())
+                    put("source", source)
+                }
+            )
+        }
+    }
+
+    fun sendMouseButton(button: String, action: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_MOUSE_BUTTON,
+                JSONObject().apply {
+                    put("button", button)
+                    put("action", action)
+                    put("leftHanded", store.leftHandedMouse)
+                }
+            )
+        }
+    }
+
+    fun sendMouseScroll(dx: Float, dy: Float) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_MOUSE_SCROLL,
+                JSONObject().apply {
+                    put("dx", dx.toDouble())
+                    put("dy", dy.toDouble())
+                }
+            )
+        }
+    }
+
+    fun sendText(text: String) {
+        if (!isAuthenticated || text.isEmpty()) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_KEY_TEXT,
+                JSONObject().apply { put("text", text) }
+            )
+        }
+    }
+
+    fun sendKeyCombo(keys: List<String>) {
+        if (!isAuthenticated || keys.isEmpty()) return
+        scope.launch {
+            val arr = JSONArray()
+            keys.forEach { arr.put(it) }
+            sendSafeJson(
+                Protocol.TYPE_KEY_COMBO,
+                JSONObject().apply { put("keys", arr) }
+            )
+        }
+    }
+
+    fun sendKeyEvent(key: String, action: String = "tap") {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_KEY_EVENT,
+                JSONObject().apply {
+                    put("key", key)
+                    put("action", action)
+                }
+            )
+        }
+    }
+
+    fun sendNote(text: String) {
+        if (!isAuthenticated || text.isBlank()) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_NOTE_SEND,
+                JSONObject().apply {
+                    put("noteId", UUID.randomUUID().toString())
+                    put("text", text.trim())
+                    put("createdAt", System.currentTimeMillis())
+                }
+            )
+        }
+    }
+
+    fun sendBubblePreview(bubbleId: String, fileName: String, size: Long, mimeType: String, edge: String, progress: Float) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_BUBBLE_PREVIEW,
+                JSONObject().apply {
+                    put("bubbleId", bubbleId)
+                    put("fileName", fileName)
+                    put("size", size)
+                    put("mimeType", mimeType)
+                    put("edge", edge)
+                    put("progress", progress.coerceIn(0f, 1f).toDouble())
+                }
+            )
+        }
+    }
+
+    fun sendBubbleCommit(bubbleId: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_BUBBLE_COMMIT,
+                JSONObject().apply { put("bubbleId", bubbleId) }
+            )
+        }
+    }
+
+    fun sendBubbleCancel(bubbleId: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_BUBBLE_CANCEL,
+                JSONObject().apply { put("bubbleId", bubbleId) }
+            )
+        }
+    }
+
+    fun requestPcFiles(path: String = "") {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_PC_FILES_LIST_REQ,
+                JSONObject().apply { put("path", path) }
+            )
+        }
+    }
+
+    fun requestPullPcFile(fullPath: String) {
+        if (!isAuthenticated) return
+        scope.launch {
+            sendSafeJson(
+                Protocol.TYPE_PC_FILE_PULL_REQ,
+                JSONObject().apply { put("path", fullPath) }
+            )
+        }
+    }
+
+    fun sendFile(uri: Uri, origin: String = "manual") {
+        if (!isAuthenticated) {
+            onEvent(ConnectionEvent.ErrorMessage("Not connected & accepted yet"))
+            return
+        }
+        scope.launch {
+            val transferId = UUID.randomUUID().toString()
+            val meta = resolveUriMetadata(uri)
+            val fileName = meta.first
+            val size = meta.second
+            val mimeType = meta.third
+
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(transferId, fileName, size, "send", 0f, "active")
+                )
+            )
+
+            try {
+                // Compute SHA-256 checksum first for integrity verification
+                val sha = computeSha256(uri)
+
+                sendRawJson(
+                    Protocol.TYPE_FILE_OFFER,
+                    JSONObject().apply {
+                        put("transferId", transferId)
+                        put("fileName", fileName)
+                        put("size", size)
+                        put("mimeType", mimeType)
+                        put("sha256", sha)
+                        put("origin", origin)
+                    }
+                )
+
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Unable to read selected file")
+                stream.use { inputStream ->
+                    val buffer = ByteArray(Protocol.FILE_CHUNK_SIZE)
+                    var offset = 0L
+                    while (true) {
+                        val read = inputStream.read(buffer)
+                        if (read <= 0) break
+                        val chunkPayload = Protocol.buildFileChunkPayload(transferId, offset, buffer, read)
+                        writeMutex.withLock {
+                            val out = output ?: throw IOException("Socket closed")
+                            Protocol.writeFrame(out, Protocol.TYPE_FILE_CHUNK, chunkPayload)
+                        }
+                        offset += read
+                        val progress = if (size > 0) (offset.toFloat() / size.toFloat()).coerceIn(0f, 1f) else 1f
+                        onEvent(
+                            ConnectionEvent.TransferUpdated(
+                                TransferItem(transferId, fileName, size, "send", progress, "active")
+                            )
+                        )
+                    }
+                }
+
+                sendRawJson(
+                    Protocol.TYPE_FILE_COMPLETE,
+                    JSONObject().apply {
+                        put("transferId", transferId)
+                        put("sha256", sha)
+                        put("ok", true)
+                    }
+                )
+
+                onEvent(
+                    ConnectionEvent.TransferUpdated(
+                        TransferItem(transferId, fileName, size, "send", 1f, "done")
+                    )
+                )
+            } catch (e: Exception) {
+                onEvent(
+                    ConnectionEvent.TransferUpdated(
+                        TransferItem(transferId, fileName, size, "send", 0f, "error", e.message.orEmpty())
+                    )
+                )
+            }
+        }
+    }
+
+    fun disconnect(silent: Boolean = false) {
+        val wasConnected = socket != null
+        isAuthenticated = false
+        pingJob?.cancel()
+        readJob?.cancel()
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        socket = null
+        input = null
+        output = null
+        incomingFiles.values.forEach {
+            try {
+                it.outStream.close()
+            } catch (_: Exception) {
+            }
+        }
+        incomingFiles.clear()
+        if (!silent && wasConnected) {
+            onEvent(ConnectionEvent.Disconnected("Disconnected"))
+        }
+    }
+
+    private suspend fun pingLoop() {
+        while (scope.isActive && socket != null) {
+            delay(10_000)
+            sendSafeJson(Protocol.TYPE_PING, JSONObject().apply { put("ts", System.currentTimeMillis()) })
+        }
+    }
+
+    private suspend fun readLoop() {
+        try {
+            while (scope.isActive) {
+                val inp = input ?: break
+                val frame = Protocol.readFrame(inp)
+                handleFrame(frame)
+            }
+        } catch (e: Exception) {
+            if (socket != null) {
+                disconnect(silent = true)
+                onEvent(ConnectionEvent.Disconnected(e.message ?: "Connection lost"))
+            }
+        }
+    }
+
+    private suspend fun handleFrame(frame: Protocol.Frame) {
+        when (frame.type) {
+            Protocol.TYPE_HELLO_ACK -> {
+                val json = frame.asJson()
+                val pcId = json.optString("pcId")
+                val pcName = json.optString("pcName", "Windows PC")
+                val requiresPassword = json.optBoolean("requiresPassword", false)
+                val fp = Protocol.normalizeFingerprint(json.optString("fingerprint", currentFingerprint))
+                connectedPcId = pcId
+                connectedPcName = pcName
+
+                val trusted = store.getTrustedPcById(pcId)
+                if (trusted != null && trusted.fingerprint != fp) {
+                    disconnect(silent = true)
+                    onEvent(ConnectionEvent.Disconnected("Security alert: PC certificate changed! Forget and re-pair if you reinstalled Windows."))
+                    return
+                }
+
+                onEvent(
+                    ConnectionEvent.TlsConnected(
+                        pcId = pcId,
+                        pcName = pcName,
+                        fingerprint = fp,
+                        paired = trusted != null && trusted.token.isNotBlank(),
+                        requiresPassword = requiresPassword
+                    )
+                )
+
+                if (trusted != null && trusted.token.isNotBlank()) {
+                    sendConnectRequest(trusted.token)
+                }
+            }
+
+            Protocol.TYPE_PAIR_RESULT -> {
+                val json = frame.asJson()
+                val ok = json.optBoolean("ok", false)
+                val reason = json.optString("reason", "")
+                val token = json.optString("token", "")
+                val fp = Protocol.normalizeFingerprint(json.optString("fingerprint", currentFingerprint))
+
+                if (ok && token.isNotBlank()) {
+                    store.saveTrustedPc(
+                        TrustedPc(
+                            pcId = connectedPcId,
+                            pcName = connectedPcName,
+                            lastIp = connectedIp,
+                            tlsPort = Protocol.TLS_PORT,
+                            fingerprint = fp,
+                            token = token,
+                            pairedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    onEvent(ConnectionEvent.PairResult(true, "ok", fp))
+                    sendConnectRequest(token)
+                } else {
+                    onEvent(ConnectionEvent.PairResult(false, reason, fp))
+                }
+            }
+
+            Protocol.TYPE_CONNECT_DECISION -> {
+                val json = frame.asJson()
+                val accepted = json.optBoolean("accepted", false)
+                val reason = json.optString("reason", "")
+                if (accepted) {
+                    isAuthenticated = true
+                    val sessionId = json.optString("sessionId", "")
+                    onEvent(ConnectionEvent.Authenticated(connectedPcId, connectedPcName, sessionId))
+                } else {
+                    isAuthenticated = false
+                    onEvent(ConnectionEvent.Rejected(reason))
+                }
+            }
+
+            Protocol.TYPE_PING -> {
+                sendSafeJson(Protocol.TYPE_PONG, JSONObject().apply { put("ts", System.currentTimeMillis()) })
+            }
+
+            Protocol.TYPE_PONG -> Unit
+
+            Protocol.TYPE_DISCONNECT -> {
+                disconnect(silent = true)
+                onEvent(ConnectionEvent.Disconnected("Laptop closed the connection"))
+            }
+
+            Protocol.TYPE_ERROR -> {
+                val json = frame.asJson()
+                onEvent(ConnectionEvent.ErrorMessage(json.optString("message", json.optString("code", "Error"))))
+            }
+
+            Protocol.TYPE_PC_FILES_LIST_RES -> {
+                val json = frame.asJson()
+                val path = json.optString("path", "")
+                val arr = json.optJSONArray("entries") ?: JSONArray()
+                val entries = mutableListOf<PcFileEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    entries.add(
+                        PcFileEntry(
+                            name = o.optString("name"),
+                            fullPath = o.optString("fullPath"),
+                            isDir = o.optBoolean("isDir", false),
+                            size = o.optLong("size", 0L),
+                            modifiedMs = o.optLong("modified", 0L)
+                        )
+                    )
+                }
+                onEvent(ConnectionEvent.PcFilesLoaded(path, entries))
+            }
+
+            Protocol.TYPE_NOTE_SEND -> {
+                val json = frame.asJson()
+                val text = json.optString("text", "")
+                if (text.isNotBlank()) {
+                    onEvent(ConnectionEvent.NoteReceived(text))
+                }
+            }
+
+            Protocol.TYPE_FILE_OFFER -> {
+                handleIncomingOffer(frame.asJson())
+            }
+
+            Protocol.TYPE_FILE_CHUNK -> {
+                handleIncomingChunk(Protocol.parseFileChunkPayload(frame.payload))
+            }
+
+            Protocol.TYPE_FILE_COMPLETE -> {
+                handleIncomingComplete(frame.asJson())
+            }
+        }
+    }
+
+    private suspend fun handleIncomingOffer(json: JSONObject) = withContext(Dispatchers.IO) {
+        val transferId = json.optString("transferId")
+        val rawName = json.optString("fileName", "received_file")
+        val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "received_file" }
+        val size = json.optLong("size", 0L)
+        val mimeType = json.optString("mimeType", "application/octet-stream")
+
+        try {
+            val streamPair = createDownloadStream(safeName, mimeType)
+            val incoming = IncomingFile(
+                id = transferId,
+                fileName = safeName,
+                size = size,
+                mimeType = mimeType,
+                outStream = streamPair.first,
+                mediaUri = streamPair.second,
+                localFile = streamPair.third,
+                digest = MessageDigest.getInstance("SHA-256")
+            )
+            incomingFiles[transferId] = incoming
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(transferId, safeName, size, "receive", 0f, "active")
+                )
+            )
+            sendSafeJson(
+                Protocol.TYPE_FILE_OFFER_ACK,
+                JSONObject().apply {
+                    put("transferId", transferId)
+                    put("accepted", true)
+                    put("resumeOffset", 0)
+                }
+            )
+        } catch (e: Exception) {
+            onEvent(ConnectionEvent.ErrorMessage("Cannot save incoming file: ${e.message}"))
+            sendSafeJson(
+                Protocol.TYPE_FILE_OFFER_ACK,
+                JSONObject().apply {
+                    put("transferId", transferId)
+                    put("accepted", false)
+                }
+            )
+        }
+    }
+
+    private fun handleIncomingChunk(chunk: Protocol.FileChunk) {
+        val file = incomingFiles[chunk.transferId] ?: return
+        file.outStream.write(chunk.data)
+        file.digest.update(chunk.data)
+        file.receivedBytes += chunk.data.size
+        val progress = if (file.size > 0) {
+            (file.receivedBytes.toFloat() / file.size.toFloat()).coerceIn(0f, 1f)
+        } else 1f
+        onEvent(
+            ConnectionEvent.TransferUpdated(
+                TransferItem(file.id, file.fileName, file.size, "receive", progress, "active")
+            )
+        )
+    }
+
+    private fun handleIncomingComplete(json: JSONObject) {
+        val transferId = json.optString("transferId")
+        val expectedSha = json.optString("sha256", "").lowercase()
+        val file = incomingFiles.remove(transferId) ?: return
+        try {
+            file.outStream.flush()
+            file.outStream.close()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && file.mediaUri != null) {
+                val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                context.contentResolver.update(file.mediaUri, values, null, null)
+            }
+            val actualSha = file.digest.digest().joinToString("") { "%02x".format(it) }
+            val verified = expectedSha.isBlank() || expectedSha == actualSha
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(
+                        file.id,
+                        file.fileName,
+                        file.size,
+                        "receive",
+                        1f,
+                        if (verified) "done" else "error",
+                        if (verified) "Saved to Downloads/PCConnector" else "Checksum mismatch"
+                    )
+                )
+            )
+        } catch (e: Exception) {
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(file.id, file.fileName, file.size, "receive", 0f, "error", e.message.orEmpty())
+                )
+            )
+        }
+    }
+
+    private fun createDownloadStream(fileName: String, mimeType: String): Triple<OutputStream, Uri?, File?> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/PCConnector")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Failed to create MediaStore download")
+            val os = context.contentResolver.openOutputStream(uri)
+                ?: throw IOException("Failed to open output stream")
+            Triple(os, uri, null)
+        } else {
+            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "PCConnector")
+            dir.mkdirs()
+            val target = File(dir, fileName)
+            Triple(FileOutputStream(target), null, target)
+        }
+    }
+
+    private suspend fun sendRawJson(type: Byte, json: JSONObject) {
+        writeMutex.withLock {
+            val out = output ?: throw IOException("Not connected")
+            Protocol.writeJsonFrame(out, type, json)
+        }
+    }
+
+    private suspend fun sendSafeJson(type: Byte, json: JSONObject) {
+        try {
+            sendRawJson(type, json)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun resolveUriMetadata(uri: Uri): Triple<String, Long, String> {
+        var name = "file_${System.currentTimeMillis()}"
+        var size = 0L
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                    name = cursor.getString(nameIndex)
+                }
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    size = cursor.getLong(sizeIndex)
+                }
+            }
+        }
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        return Triple(name, size, mime)
+    }
+
+    private fun computeSha256(uri: Uri): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val buf = ByteArray(65536)
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+}

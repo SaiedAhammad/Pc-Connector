@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PC Connector — Auto Download</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0f4c81;
+      --accent-text: #ffffff;
+      --secondary: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --border: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #2563eb;
+        --accent-text: #ffffff;
+        --secondary: #1e293b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      font-family: system-ui, -apple-system, "Segoe UI", "Hind Siliguri", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      text-align: center;
+    }
+    .logo {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 14px;
+      display: block;
+      border-radius: 16px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .status {
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--secondary);
+      font-size: 13.5px;
+      margin-bottom: 18px;
+      font-weight: 600;
+    }
+    .btns {
+      display: grid;
+      gap: 10px;
+    }
+    a.btn {
+      display: block;
+      text-decoration: none;
+      padding: 13px 16px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      border: 1px solid var(--border);
+      background: var(--secondary);
+      color: var(--text);
+    }
+    a.btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+    .note {
+      margin-top: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img src="./logo.svg" alt="PC Connector" class="logo" />
+    <h1>PC Connector</h1>
+    <p id="subtitle">ডিভাইস শনাক্ত করা হচ্ছে… / Detecting your device…</p>
+
+    <div id="status" class="status">একটু অপেক্ষা করুন…</div>
+
+    <div class="btns">
+      <a id="androidBtn" class="btn" href="#">Android অ্যাপ ডাউনলোড (.apk)</a>
+      <a id="windowsBtn" class="btn" href="#">Windows 10 / 11 সফটওয়্যার ডাউনলোড (.exe)</a>
+    </div>
+
+    <p class="note" id="compatNote">
+      Windows 10 ও Windows 11 (64-bit)-এ সম্পূর্ণভাবে চলে। পুরনো Windows 7 / 8 / 8.1-এ আধুনিক .NET 8 সমর্থিত নয় (আর Windows 9 নামের কোনো ভার্সন নেই)।<br />
+      সর্বশেষ GitHub Release থেকে অটোমেটিক ফাইল সিলেক্ট হয়।
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      // GitHub Pages URL pattern: https://<owner>.github.io/<repo>/
+      // Replaced automatically by GitHub Actions during deploy (with fallback URL detection).
+      var REPO_OWNER = "__GITHUB_OWNER__";
+      var REPO_NAME = "__GITHUB_REPO__";
+
+      if (REPO_OWNER.indexOf("__") === 0) {
+        var hostParts = window.location.hostname.split(".");
+        var pathParts = window.location.pathname.split("/").filter(Boolean);
+        if (hostParts.length >= 3 && hostParts[1] === "github") {
+          REPO_OWNER = hostParts[0];
+          REPO_NAME = pathParts[0] || "pc-connector";
+        }
+      }
+
+      var baseUrl = (REPO_OWNER && REPO_OWNER.indexOf("__") !== 0)
+        ? "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest/download/"
+        : "";
+
+      var apkUrl = baseUrl + "PCConnector.apk";
+      var exeUrl = baseUrl + "PCConnector-Setup-x64.exe";
+
+      var androidBtn = document.getElementById("androidBtn");
+      var windowsBtn = document.getElementById("windowsBtn");
+      var statusEl = document.getElementById("status");
+      var subtitleEl = document.getElementById("subtitle");
+
+      if (baseUrl) {
+        androidBtn.href = apkUrl;
+        windowsBtn.href = exeUrl;
+      } else {
+        statusEl.textContent = "GitHub Pages থেকে খুললে অটোমেটিক ডাউনলোড চালু হবে।";
+        return;
+      }
+
+      var ua = navigator.userAgent || "";
+      var isAndroid = /Android/i.test(ua);
+      var isWindows = /Windows/i.test(ua);
+
+      if (isAndroid) {
+        subtitleEl.textContent = "Android ফোন শনাক্ত হয়েছে!";
+        statusEl.textContent = "আপনার ফোনের জন্য PCConnector.apk অটোমেটিক ডাউনলোড শুরু হচ্ছে…";
+        androidBtn.classList.add("primary");
+        setTimeout(function () { window.location.href = apkUrl; }, 900);
+      } else if (isWindows) {
+        subtitleEl.textContent = "Windows ল্যাপটপ/PC শনাক্ত হয়েছে!";
+        statusEl.textContent = "আপনার ল্যাপটপের জন্য PCConnector-Setup-x64.exe অটোমেটিক ডাউনলোড শুরু হচ্ছে…";
+        windowsBtn.classList.add("primary");
+        setTimeout(function () { window.location.href = exeUrl; }, 900);
+      } else {
+        subtitleEl.textContent = "আপনার ডিভাইস অনুযায়ী নিচের বাটন থেকে ডাউনলোড করুন।";
+        statusEl.textContent = "অটো-ডিটেকশন: Android ফোন হলে .apk, Windows 10/11 হলে .exe সিলেক্ট হবে।";
+      }
+    })();
+  </script>
+</body>
+</html>

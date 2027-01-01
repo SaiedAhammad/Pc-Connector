@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>PCConnector</AssemblyName>
+    <RootNamespace>PCConnector</RootNamespace>
+    <Version>1.0.0</Version>
+    <Authors>PC Connector</Authors>
+    <Product>PC Connector</Product>
+    <Description>Free Android and Windows 10 PC Connector</Description>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="Exists('Assets\PCConnector.ico')">
+    <ApplicationIcon>Assets\PCConnector.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+</Project>

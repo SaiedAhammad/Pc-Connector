@@ -1,0 +1,688 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace PCConnector.Core;
+
+public sealed record IncomingFileMeta(
+    string TransferId,
+    string FileName,
+    long Size,
+    string Origin,
+    string TargetPath,
+    FileStream Stream,
+    IncrementalHash Hasher)
+{
+    public long ReceivedBytes { get; set; }
+}
+
+public sealed record BubblePreviewInfo(string BubbleId, string FileName, long Size, string Edge, double Progress);
+
+public sealed class ConnectorServer : IDisposable
+{
+    private readonly PairedDeviceStore _store;
+    private readonly TlsCertificateManager _cert;
+    private TcpListener? _listener;
+    private CancellationTokenSource? _cts;
+
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private SslStream? _activeStream;
+    private TcpClient? _activeClient;
+    private bool _authenticated;
+    private int _failedPairAttempts;
+    private DateTime _pairCooldownUntilUtc = DateTime.MinValue;
+
+    private readonly ConcurrentDictionary<string, IncomingFileMeta> _incomingFiles = new();
+
+    public string CurrentPin { get; private set; } = GeneratePin();
+    public string ConnectedDeviceName { get; private set; } = "";
+    public bool IsClientAuthenticated => _authenticated && _activeStream != null;
+
+    public Func<string, string, string, Task<bool>>? OnConnectionApprovalRequested { get; set; }
+    public Action<string>? OnStatusChanged { get; set; }
+    public Action<string>? OnNoteReceived { get; set; }
+    public Action<string, string, long, string>? OnFileTransferUpdated { get; set; }
+    public Action<BubblePreviewInfo>? OnBubblePreview { get; set; }
+    public Action<string>? OnBubbleCommit { get; set; }
+    public Action<string>? OnBubbleCancel { get; set; }
+    public Action? OnPairedDevicesChanged { get; set; }
+
+    public ConnectorServer(PairedDeviceStore store, TlsCertificateManager cert)
+    {
+        _store = store;
+        _cert = cert;
+    }
+
+    public void RegeneratePin()
+    {
+        CurrentPin = GeneratePin();
+    }
+
+    public string BuildQrPayloadJson()
+    {
+        var payload = new
+        {
+            pcId = _store.Settings.PcId,
+            pcName = Environment.MachineName,
+            ips = DiscoveryServer.GetLocalIPv4Addresses(),
+            tlsPort = Protocol.TlsPort,
+            pin = CurrentPin,
+            fingerprint = _cert.FingerprintSha256
+        };
+        return JsonSerializer.Serialize(payload);
+    }
+
+    public void Start()
+    {
+        Stop();
+        _cts = new CancellationTokenSource();
+        _listener = new TcpListener(IPAddress.Any, Protocol.TlsPort);
+        _listener.Start();
+        _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && _listener != null)
+        {
+            try
+            {
+                var client = await _listener.AcceptTcpClientAsync(ct);
+                _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                // Keep listening after transient socket error
+            }
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
+    {
+        string remoteIp = ((IPEndPoint?)client.Client.RemoteEndPoint)?.Address.ToString() ?? "unknown";
+        SslStream? ssl = null;
+        string deviceId = "";
+        string deviceName = "Android Phone";
+        bool sessionAuthenticated = false;
+
+        try
+        {
+            client.NoDelay = true;
+            ssl = new SslStream(client.GetStream(), false);
+            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = _cert.Certificate,
+                ClientCertificateRequired = false,
+                EnabledSslProtocols = SslProtocols.None,
+                CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck
+            }, ct);
+
+            while (!ct.IsCancellationRequested)
+            {
+                var frame = await Protocol.ReadFrameAsync(ssl, ct);
+                if (frame == null) break;
+
+                byte type = frame.Value.Type;
+
+                // STRICT SECURITY GATE: block all control/input/file commands before pairing + Accept
+                bool allowedUnauth = type is Protocol.TypeHello or Protocol.TypePairRequest
+                    or Protocol.TypeConnectRequest or Protocol.TypePing or Protocol.TypePong
+                    or Protocol.TypeDisconnect;
+
+                if (!sessionAuthenticated && !allowedUnauth)
+                {
+                    await WriteJsonLockedAsync(ssl, Protocol.TypeError, new
+                    {
+                        code = "unauthorized",
+                        message = "Pair and click Accept on Windows first."
+                    }, ct);
+                    continue;
+                }
+
+                switch (type)
+                {
+                    case Protocol.TypeHello:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        deviceId = doc.RootElement.TryGetProperty("deviceId", out var pId) ? pId.GetString() ?? "" : "";
+                        deviceName = doc.RootElement.TryGetProperty("deviceName", out var pName) ? pName.GetString() ?? "Phone" : "Phone";
+                        bool isPaired = _store.Settings.PairedDevices.Any(d => d.DeviceId == deviceId);
+                        await WriteJsonLockedAsync(ssl, Protocol.TypeHelloAck, new
+                        {
+                            pcId = _store.Settings.PcId,
+                            pcName = Environment.MachineName,
+                            paired = isPaired,
+                            requiresPassword = _store.HasPassword,
+                            fingerprint = _cert.FingerprintSha256
+                        }, ct);
+                        break;
+                    }
+
+                    case Protocol.TypePairRequest:
+                    {
+                        if (DateTime.UtcNow < _pairCooldownUntilUtc)
+                        {
+                            await WriteJsonLockedAsync(ssl, Protocol.TypePairResult, new
+                            {
+                                ok = false,
+                                reason = "rate_limited",
+                                token = "",
+                                fingerprint = _cert.FingerprintSha256
+                            }, ct);
+                            break;
+                        }
+
+                        using var doc = frame.Value.AsJson();
+                        var root = doc.RootElement;
+                        deviceId = root.TryGetProperty("deviceId", out var pId) ? pId.GetString() ?? deviceId : deviceId;
+                        deviceName = root.TryGetProperty("deviceName", out var pName) ? pName.GetString() ?? deviceName : deviceName;
+                        string pin = root.TryGetProperty("pin", out var pPin) ? pPin.GetString() ?? "" : "";
+                        string password = root.TryGetProperty("password", out var pPwd) ? pPwd.GetString() ?? "" : "";
+
+                        bool pinOk = string.Equals(pin.Trim(), CurrentPin, StringComparison.Ordinal);
+                        bool pwdOk = _store.VerifyPassword(password);
+
+                        if (!_store.HasPassword && !pinOk)
+                        {
+                            RegisterPairFailure();
+                            await WriteJsonLockedAsync(ssl, Protocol.TypePairResult, new
+                            {
+                                ok = false,
+                                reason = "bad_pin",
+                                token = "",
+                                fingerprint = _cert.FingerprintSha256
+                            }, ct);
+                            break;
+                        }
+
+                        if (!pwdOk)
+                        {
+                            RegisterPairFailure();
+                            await WriteJsonLockedAsync(ssl, Protocol.TypePairResult, new
+                            {
+                                ok = false,
+                                reason = "bad_password",
+                                token = "",
+                                fingerprint = _cert.FingerprintSha256
+                            }, ct);
+                            break;
+                        }
+
+                        if (!pinOk && !pwdOk)
+                        {
+                            RegisterPairFailure();
+                            await WriteJsonLockedAsync(ssl, Protocol.TypePairResult, new
+                            {
+                                ok = false,
+                                reason = "bad_pin",
+                                token = "",
+                                fingerprint = _cert.FingerprintSha256
+                            }, ct);
+                            break;
+                        }
+
+                        _failedPairAttempts = 0;
+                        string token = _store.RegisterPairedDevice(deviceId, deviceName);
+                        RegeneratePin();
+                        OnPairedDevicesChanged?.Invoke();
+
+                        await WriteJsonLockedAsync(ssl, Protocol.TypePairResult, new
+                        {
+                            ok = true,
+                            reason = "ok",
+                            token,
+                            fingerprint = _cert.FingerprintSha256
+                        }, ct);
+                        break;
+                    }
+
+                    case Protocol.TypeConnectRequest:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var root = doc.RootElement;
+                        deviceId = root.TryGetProperty("deviceId", out var pId) ? pId.GetString() ?? deviceId : deviceId;
+                        deviceName = root.TryGetProperty("deviceName", out var pName) ? pName.GetString() ?? deviceName : deviceName;
+                        string token = root.TryGetProperty("token", out var pTok) ? pTok.GetString() ?? "" : "";
+
+                        if (!_store.VerifyToken(deviceId, token))
+                        {
+                            await WriteJsonLockedAsync(ssl, Protocol.TypeConnectDecision, new
+                            {
+                                accepted = false,
+                                reason = "invalid_token"
+                            }, ct);
+                            break;
+                        }
+
+                        bool accepted = true;
+                        if (OnConnectionApprovalRequested != null)
+                        {
+                            accepted = await OnConnectionApprovalRequested(deviceName, remoteIp, deviceId);
+                        }
+
+                        if (accepted)
+                        {
+                            DisconnectActiveClient();
+                            sessionAuthenticated = true;
+                            _authenticated = true;
+                            _activeClient = client;
+                            _activeStream = ssl;
+                            ConnectedDeviceName = deviceName;
+
+                            await WriteJsonLockedAsync(ssl, Protocol.TypeConnectDecision, new
+                            {
+                                accepted = true,
+                                reason = "accepted",
+                                sessionId = Guid.NewGuid().ToString(),
+                                udpKeyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                            }, ct);
+                            OnStatusChanged?.Invoke(deviceName);
+                        }
+                        else
+                        {
+                            await WriteJsonLockedAsync(ssl, Protocol.TypeConnectDecision, new
+                            {
+                                accepted = false,
+                                reason = "rejected"
+                            }, ct);
+                        }
+                        break;
+                    }
+
+                    case Protocol.TypePing:
+                        await WriteJsonLockedAsync(ssl, Protocol.TypePong, new { ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
+                        break;
+
+                    case Protocol.TypePong:
+                        break;
+
+                    case Protocol.TypeDisconnect:
+                        return;
+
+                    case Protocol.TypeMouseMove:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        double dx = doc.RootElement.TryGetProperty("dx", out var x) ? x.GetDouble() : 0;
+                        double dy = doc.RootElement.TryGetProperty("dy", out var y) ? y.GetDouble() : 0;
+                        InputInjector.MoveMouse(dx, dy);
+                        break;
+                    }
+
+                    case Protocol.TypeMouseButton:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string btn = doc.RootElement.TryGetProperty("button", out var b) ? b.GetString() ?? "left" : "left";
+                        string act = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "click" : "click";
+                        bool lh = doc.RootElement.TryGetProperty("leftHanded", out var l) && l.GetBoolean();
+                        InputInjector.MouseButton(btn, act, lh);
+                        break;
+                    }
+
+                    case Protocol.TypeMouseScroll:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        double dx = doc.RootElement.TryGetProperty("dx", out var x) ? x.GetDouble() : 0;
+                        double dy = doc.RootElement.TryGetProperty("dy", out var y) ? y.GetDouble() : 0;
+                        InputInjector.Scroll(dx, dy);
+                        break;
+                    }
+
+                    case Protocol.TypeKeyText:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                        InputInjector.TypeUnicodeText(text);
+                        break;
+                    }
+
+                    case Protocol.TypeKeyEvent:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string key = doc.RootElement.TryGetProperty("key", out var k) ? k.GetString() ?? "" : "";
+                        string act = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "tap" : "tap";
+                        InputInjector.SendKeyEvent(key, act);
+                        break;
+                    }
+
+                    case Protocol.TypeKeyCombo:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        if (doc.RootElement.TryGetProperty("keys", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                        {
+                            var keys = arr.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => !string.IsNullOrEmpty(s));
+                            InputInjector.SendKeyCombo(keys);
+                        }
+                        break;
+                    }
+
+                    case Protocol.TypeNoteSend:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+                        if (!string.IsNullOrWhiteSpace(text))
+                            OnNoteReceived?.Invoke(text);
+                        break;
+                    }
+
+                    case Protocol.TypeBubblePreview:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        var info = new BubblePreviewInfo(
+                            r.TryGetProperty("bubbleId", out var bi) ? bi.GetString() ?? "" : "",
+                            r.TryGetProperty("fileName", out var fn) ? fn.GetString() ?? "File" : "File",
+                            r.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0,
+                            r.TryGetProperty("edge", out var ed) ? ed.GetString() ?? "right" : "right",
+                            r.TryGetProperty("progress", out var pr) ? pr.GetDouble() : 0
+                        );
+                        OnBubblePreview?.Invoke(info);
+                        break;
+                    }
+
+                    case Protocol.TypeBubbleCommit:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string bid = doc.RootElement.TryGetProperty("bubbleId", out var bi) ? bi.GetString() ?? "" : "";
+                        OnBubbleCommit?.Invoke(bid);
+                        break;
+                    }
+
+                    case Protocol.TypeBubbleCancel:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string bid = doc.RootElement.TryGetProperty("bubbleId", out var bi) ? bi.GetString() ?? "" : "";
+                        OnBubbleCancel?.Invoke(bid);
+                        break;
+                    }
+
+                    case Protocol.TypeFileOffer:
+                        await HandleFileOfferAsync(ssl, frame.Value, ct);
+                        break;
+
+                    case Protocol.TypeFileChunk:
+                        HandleFileChunk(frame.Value.Payload);
+                        break;
+
+                    case Protocol.TypeFileComplete:
+                        HandleFileComplete(frame.Value);
+                        break;
+
+                    case Protocol.TypePcFilesListReq:
+                        await HandleListPcFilesAsync(ssl, frame.Value, ct);
+                        break;
+
+                    case Protocol.TypePcFilePullReq:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        string path = doc.RootElement.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+                        if (File.Exists(path))
+                        {
+                            _ = Task.Run(() => SendFileToPhoneAsync(path), ct);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Normal disconnect or TLS rejection
+        }
+        finally
+        {
+            if (sessionAuthenticated && ReferenceEquals(_activeStream, ssl))
+            {
+                _authenticated = false;
+                _activeStream = null;
+                _activeClient = null;
+                ConnectedDeviceName = "";
+                OnStatusChanged?.Invoke("");
+            }
+            ssl?.Dispose();
+            client.Dispose();
+        }
+    }
+
+    private void RegisterPairFailure()
+    {
+        _failedPairAttempts++;
+        if (_failedPairAttempts >= 5)
+        {
+            _pairCooldownUntilUtc = DateTime.UtcNow.AddSeconds(30);
+            _failedPairAttempts = 0;
+        }
+    }
+
+    private async Task HandleFileOfferAsync(SslStream ssl, Protocol.Frame frame, CancellationToken ct)
+    {
+        using var doc = frame.AsJson();
+        var r = doc.RootElement;
+        string id = r.TryGetProperty("transferId", out var pi) ? pi.GetString() ?? Guid.NewGuid().ToString() : Guid.NewGuid().ToString();
+        string rawName = r.TryGetProperty("fileName", out var pf) ? pf.GetString() ?? "file" : "file";
+        long size = r.TryGetProperty("size", out var ps) ? ps.GetInt64() : 0;
+        string origin = r.TryGetProperty("origin", out var po) ? po.GetString() ?? "manual" : "manual";
+
+        string safeName = string.Join("_", rawName.Split(Path.GetInvalidFileNameChars()));
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "received_file";
+        Directory.CreateDirectory(_store.Settings.ReceiveFolder);
+        string targetPath = GetUniquePath(Path.Combine(_store.Settings.ReceiveFolder, safeName));
+
+        var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: false);
+        var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        _incomingFiles[id] = new IncomingFileMeta(id, safeName, size, origin, targetPath, fs, hasher);
+
+        OnFileTransferUpdated?.Invoke(id, safeName, size, $"Receiving ({origin})…");
+        await WriteJsonLockedAsync(ssl, Protocol.TypeFileOfferAck, new { transferId = id, accepted = true, resumeOffset = 0 }, ct);
+    }
+
+    private void HandleFileChunk(byte[] payload)
+    {
+        var (transferId, _, data) = Protocol.ParseFileChunkPayload(payload);
+        if (!_incomingFiles.TryGetValue(transferId, out var meta)) return;
+        meta.Stream.Write(data.Span);
+        meta.Hasher.AppendData(data.Span);
+        meta.ReceivedBytes += data.Length;
+    }
+
+    private void HandleFileComplete(Protocol.Frame frame)
+    {
+        using var doc = frame.AsJson();
+        var r = doc.RootElement;
+        string id = r.TryGetProperty("transferId", out var pi) ? pi.GetString() ?? "" : "";
+        string expectedSha = r.TryGetProperty("sha256", out var ps) ? ps.GetString()?.ToLowerInvariant() ?? "" : "";
+        if (!_incomingFiles.TryRemove(id, out var meta)) return;
+
+        meta.Stream.Flush();
+        meta.Stream.Dispose();
+        string actualSha = Convert.ToHexString(meta.Hasher.GetHashAndReset()).ToLowerInvariant();
+        meta.Hasher.Dispose();
+
+        bool ok = string.IsNullOrWhiteSpace(expectedSha) || expectedSha == actualSha;
+        OnFileTransferUpdated?.Invoke(id, meta.FileName, meta.Size, ok ? $"Saved: {meta.TargetPath}" : "Checksum mismatch");
+    }
+
+    private async Task HandleListPcFilesAsync(SslStream ssl, Protocol.Frame frame, CancellationToken ct)
+    {
+        using var doc = frame.AsJson();
+        string reqPath = doc.RootElement.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+        var entries = new List<object>();
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(reqPath))
+            {
+                string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string[] roots =
+                {
+                    Path.Combine(user, "Desktop"),
+                    Path.Combine(user, "Downloads"),
+                    Path.Combine(user, "Documents"),
+                    Path.Combine(user, "Pictures")
+                };
+                foreach (var dir in roots.Where(Directory.Exists))
+                {
+                    entries.Add(new { name = Path.GetFileName(dir), fullPath = dir, isDir = true, size = 0L, modified = 0L });
+                }
+            }
+            else if (Directory.Exists(reqPath))
+            {
+                var parent = Directory.GetParent(reqPath);
+                if (parent != null)
+                    entries.Add(new { name = "..", fullPath = parent.FullName, isDir = true, size = 0L, modified = 0L });
+
+                foreach (var dir in Directory.GetDirectories(reqPath).Take(40))
+                {
+                    entries.Add(new { name = Path.GetFileName(dir), fullPath = dir, isDir = true, size = 0L, modified = 0L });
+                }
+                foreach (var file in Directory.GetFiles(reqPath).Take(80))
+                {
+                    var fi = new FileInfo(file);
+                    entries.Add(new
+                    {
+                        name = fi.Name,
+                        fullPath = fi.FullName,
+                        isDir = false,
+                        size = fi.Length,
+                        modified = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
+                    });
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        await WriteJsonLockedAsync(ssl, Protocol.TypePcFilesListRes, new { path = reqPath, entries }, ct);
+    }
+
+    public async Task SendFileToPhoneAsync(string filePath)
+    {
+        var ssl = _activeStream;
+        if (!_authenticated || ssl == null || !File.Exists(filePath)) return;
+
+        var fi = new FileInfo(filePath);
+        string transferId = Guid.NewGuid().ToString();
+        OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Sending to phone…");
+
+        try
+        {
+            string sha;
+            await using (var hashStream = File.OpenRead(filePath))
+            {
+                byte[] hash = await SHA256.HashDataAsync(hashStream);
+                sha = Convert.ToHexString(hash).ToLowerInvariant();
+            }
+
+            await WriteJsonLockedAsync(ssl, Protocol.TypeFileOffer, new
+            {
+                transferId,
+                fileName = fi.Name,
+                size = fi.Length,
+                mimeType = "application/octet-stream",
+                sha256 = sha,
+                origin = "pc_send"
+            }, CancellationToken.None);
+
+            await using var fs = File.OpenRead(filePath);
+            var buffer = new byte[Protocol.FileChunkSize];
+            long offset = 0;
+            while (true)
+            {
+                int read = await fs.ReadAsync(buffer);
+                if (read <= 0) break;
+                var chunk = Protocol.BuildFileChunkPayload(transferId, offset, buffer, read);
+                await _writeLock.WaitAsync();
+                try
+                {
+                    await Protocol.WriteFrameAsync(ssl, Protocol.TypeFileChunk, chunk, CancellationToken.None);
+                }
+                finally
+                {
+                    _writeLock.Release();
+                }
+                offset += read;
+            }
+
+            await WriteJsonLockedAsync(ssl, Protocol.TypeFileComplete, new { transferId, sha256 = sha, ok = true }, CancellationToken.None);
+            OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Sent to phone");
+        }
+        catch (Exception ex)
+        {
+            OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, $"Error: {ex.Message}");
+        }
+    }
+
+    public async Task SendNoteToPhoneAsync(string text)
+    {
+        var ssl = _activeStream;
+        if (!_authenticated || ssl == null || string.IsNullOrWhiteSpace(text)) return;
+        await WriteJsonLockedAsync(ssl, Protocol.TypeNoteSend, new
+        {
+            noteId = Guid.NewGuid().ToString(),
+            text = text.Trim(),
+            createdAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        }, CancellationToken.None);
+    }
+
+    public void DisconnectActiveClient()
+    {
+        _authenticated = false;
+        try { _activeStream?.Dispose(); } catch { }
+        try { _activeClient?.Dispose(); } catch { }
+        _activeStream = null;
+        _activeClient = null;
+        ConnectedDeviceName = "";
+        OnStatusChanged?.Invoke("");
+    }
+
+    private async Task WriteJsonLockedAsync(SslStream ssl, byte type, object obj, CancellationToken ct)
+    {
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await Protocol.WriteJsonFrameAsync(ssl, type, obj, ct);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static string GetUniquePath(string basePath)
+    {
+        if (!File.Exists(basePath)) return basePath;
+        string dir = Path.GetDirectoryName(basePath) ?? "";
+        string name = Path.GetFileNameWithoutExtension(basePath);
+        string ext = Path.GetExtension(basePath);
+        int i = 1;
+        while (File.Exists(Path.Combine(dir, $"{name} ({i}){ext}"))) i++;
+        return Path.Combine(dir, $"{name} ({i}){ext}");
+    }
+
+    private static string GeneratePin()
+    {
+        int n = RandomNumberGenerator.GetInt32(0, 1_000_000);
+        return n.ToString("D6");
+    }
+
+    public void Stop()
+    {
+        DisconnectActiveClient();
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        _listener?.Stop();
+        _listener = null;
+    }
+
+    public void Dispose() => Stop();
+}

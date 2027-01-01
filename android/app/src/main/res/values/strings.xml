@@ -1,0 +1,64 @@
+<resources>
+    <string name="app_name">PC Connector</string>
+    <string name="tab_connect">Connect</string>
+    <string name="tab_input">Input</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_more">More</string>
+
+    <string name="scan_pcs">Scan Network</string>
+    <string name="scanning">Scanning…</string>
+    <string name="discovered_pcs">Found Windows PCs</string>
+    <string name="no_pcs_found">No PC found yet. Make sure PC Connector is open on your Windows 10 laptop, both devices share Wi-Fi, Hotspot, or USB tethering, or enter the IP below.</string>
+    <string name="manual_ip_label">Manual IP address</string>
+    <string name="manual_ip_hint">e.g. 192.168.1.10</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="waiting_accept">Waiting for you to click Accept on your laptop…</string>
+    <string name="status_connected">Connected &amp; verified</string>
+    <string name="status_disconnected">Not connected</string>
+    <string name="pair_title">Pair with PC</string>
+    <string name="pin_label">6-digit pairing code</string>
+    <string name="password_label">PC password</string>
+    <string name="qr_payload_label">Or paste QR JSON from laptop</string>
+    <string name="pair_and_connect">Pair &amp; Request Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="fingerprint_label">TLS Fingerprint</string>
+    <string name="paired_badge">Paired</string>
+    <string name="network_tips_title">Connection Tips</string>
+    <string name="network_tips_body">Same Wi-Fi, Phone Hotspot, or USB Tethering all work. If Windows Firewall hides auto-discovery, type the IP shown inside the Windows app.</string>
+
+    <string name="need_connection">Connect and click Accept on your laptop first. Security blocks all controls until paired and accepted.</string>
+    <string name="touchpad_hint">1 finger: move &amp; tap · 2 fingers: scroll &amp; right-click · 3 fingers up/down: Alt-Tab</string>
+    <string name="left_click">Left</string>
+    <string name="right_click">Right</string>
+    <string name="left_handed_mode">Left-handed mouse</string>
+    <string name="sensitivity">Pointer speed</string>
+    <string name="type_text_hint">Type English or Bangla text to send to PC…</string>
+    <string name="send">Send</string>
+    <string name="shortcuts_label">Quick Keys</string>
+
+    <string name="pick_file">Send File</string>
+    <string name="bubble_drop_title">Bubble Drop</string>
+    <string name="bubble_drop_hint">Hold any file card below and drag toward the right or top edge. Watch the animated preview on your laptop — release to send, pull back to cancel.</string>
+    <string name="bubble_release_to_send">Release to drop on PC!</string>
+    <string name="bubble_pull_back_cancel">Pull back to cancel</string>
+    <string name="send_note_title">Send Note to PC</string>
+    <string name="note_hint">Write a quick note or link…</string>
+    <string name="pc_files_title">Files on Laptop</string>
+    <string name="refresh">Refresh</string>
+    <string name="no_staged_files">Add files with “Add for Bubble Drop” or share any file from another Android app.</string>
+    <string name="add_file">Add File</string>
+    <string name="recent_transfers">Transfers</string>
+    <string name="send_now">Send Now</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="language_label">Language</string>
+    <string name="theme_label">Appearance</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_system">System</string>
+    <string name="trusted_pcs_title">Trusted PCs (Pinned Certificates)</string>
+    <string name="forget">Forget</string>
+    <string name="no_trusted_pcs">No paired PCs saved yet.</string>
+    <string name="roadmap_title">Next Modules (Items 7–15)</string>
+</resources>
