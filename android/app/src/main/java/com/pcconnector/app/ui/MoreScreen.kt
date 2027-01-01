@@ -1,5 +1,7 @@
 package com.pcconnector.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,10 +10,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -23,10 +29,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pcconnector.app.BuildConfig
 import com.pcconnector.app.R
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -35,8 +43,11 @@ fun MoreScreen(
     state: MainUiState,
     onLanguageChange: (String) -> Unit,
     onThemeChange: (String) -> Unit,
-    onForgetPc: (String) -> Unit
+    onForgetPc: (String) -> Unit,
+    onCheckForUpdates: () -> Unit
 ) {
+    val context = LocalContext.current
+    val bn = state.language == "bn"
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -49,6 +60,75 @@ fun MoreScreen(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
+
+        // App Updates Card
+        val info = state.updateInfo
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (info?.hasUpdate == true)
+                    MaterialTheme.colorScheme.primaryContainer
+                else
+                    MaterialTheme.colorScheme.surface
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (bn) "অ্যাপ আপডেট" else "App Updates",
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (bn) {
+                        "বর্তমান ভার্সন: v${BuildConfig.VERSION_NAME} (বিল্ড ${BuildConfig.VERSION_CODE})"
+                    } else {
+                        "Current version: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (info != null && !state.checkingUpdate) {
+                    Text(
+                        text = when {
+                            info.error.isNotBlank() -> if (bn) "আপডেট চেক করা যায়নি: ${info.error}" else "Check failed: ${info.error}"
+                            info.hasUpdate -> if (bn) "নতুন আপডেট পাওয়া গেছে: v${info.latestVersion}" else "New update available: v${info.latestVersion}"
+                            else -> if (bn) "আপনি সর্বশেষ ভার্সন ব্যবহার করছেন (v${info.latestVersion})" else "You are on the latest version (v${info.latestVersion})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (info.hasUpdate) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (info.hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !state.checkingUpdate,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (state.checkingUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (bn) "চেক হচ্ছে…" else "Checking…")
+                        } else {
+                            Text(if (bn) "আপডেট চেক করুন" else "Check for Updates")
+                        }
+                    }
+
+                    if (info?.hasUpdate == true) {
+                        Button(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                                runCatching { context.startActivity(intent) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (bn) "নতুন APK" else "Download")
+                        }
+                    }
+                }
+            }
+        }
 
         // Language selector
         Card(

@@ -1,4 +1,4 @@
-name: Build PC Connector (Android APK + Windows 10/11 Installer + Smart Download Page)
+name: Build PC Connector (Android APK + Windows 10/11 Installer)
 
 on:
   push:
@@ -16,16 +16,34 @@ on:
         options:
           - 'true'
           - 'false'
-      release_tag:
-        description: 'Release tag (e.g. v1.0.0)'
-        required: false
-        default: 'v1.0.0'
-        type: string
 
 permissions:
   contents: write
 
 jobs:
+  meta:
+    name: Compute Unique Build Version
+    runs-on: ubuntu-latest
+    outputs:
+      version_code: ${{ steps.ver.outputs.version_code }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+    steps:
+      - id: ver
+        run: |
+          CODE="${GITHUB_RUN_NUMBER}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            NAME="${TAG#v}"
+          else
+            NAME="1.0.${CODE}"
+            TAG="v${NAME}"
+          fi
+          echo "version_code=${CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Building version ${NAME} (versionCode=${CODE}, tag=${TAG})"
+
   icons:
     name: Generate App Icons from SVG Logo
     runs-on: ubuntu-latest
@@ -51,7 +69,6 @@ jobs:
             rsvg-convert -w "${size}" -h "${size}" assets/logo.svg -o "${out_dir}/ic_launcher_round.png"
           done
 
-          # Generate multi-resolution Windows .ico (16, 24, 32, 48, 64, 128, 256)
           rsvg-convert -w 256 -h 256 assets/logo.svg -o generated-icons/windows/logo_256.png
           python3 - <<'PY'
           from PIL import Image
@@ -68,7 +85,7 @@ jobs:
 
   build-android:
     name: Build Android APK
-    needs: icons
+    needs: [ meta, icons ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -109,7 +126,6 @@ jobs:
           if [ -z "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "${SDK_DIR}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
-          echo "Using sdkmanager: ${SDKMANAGER}"
           mkdir -p "${SDK_DIR}/licenses"
           yes | "$SDKMANAGER" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="${SDK_DIR}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
@@ -129,11 +145,11 @@ jobs:
             echo "${KEYSTORE_B64}" | base64 --decode > android/app/release.jks
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Building debug-signed APK for testing."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Debug key changes per build — uninstall old APK once when updating until secrets are added."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Android APK
+      - name: Build Android APK (v${{ needs.meta.outputs.version_name }})
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -141,10 +157,10 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
-            gradle --no-daemon assembleRelease
+            gradle --no-daemon -PappVersionCode="${{ needs.meta.outputs.version_code }}" -PappVersionName="${{ needs.meta.outputs.version_name }}" assembleRelease
             cp app/build/outputs/apk/release/app-release.apk ../PCConnector.apk
           else
-            gradle --no-daemon assembleDebug
+            gradle --no-daemon -PappVersionCode="${{ needs.meta.outputs.version_code }}" -PappVersionName="${{ needs.meta.outputs.version_name }}" assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../PCConnector.apk
           fi
 
@@ -156,7 +172,7 @@ jobs:
 
   build-windows:
     name: Build Windows 10/11 x64 Installer (.exe)
-    needs: icons
+    needs: [ meta, icons ]
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -179,10 +195,10 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish self-contained win-x64 WPF application
+      - name: Publish self-contained win-x64 WPF application (v${{ needs.meta.outputs.version_name }})
         working-directory: windows/PCConnector
         run: |
-          dotnet publish PCConnector.csproj -c Release -r win-x64 --self-contained true -o ../publish
+          dotnet publish PCConnector.csproj -c Release -r win-x64 --self-contained true -p:Version="${{ needs.meta.outputs.version_name }}" -o ../publish
 
       - name: Install Inno Setup (if missing)
         shell: pwsh
@@ -196,7 +212,7 @@ jobs:
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "iscc" }
-          & $iscc "windows/installer/PCConnector.iss"
+          & $iscc "/DMyAppVersion=${{ needs.meta.outputs.version_name }}" "windows/installer/PCConnector.iss"
           Copy-Item "windows/installer/output/PCConnector-Setup-x64.exe" "PCConnector-Setup-x64.exe" -Force
 
       - name: Upload Windows Installer artifact
@@ -207,7 +223,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [ build-android, build-windows ]
+    needs: [ meta, build-android, build-windows ]
     if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true'))
     runs-on: ubuntu-latest
     steps:
@@ -223,14 +239,33 @@ jobs:
           name: PCConnector-Windows-Installer
           path: dist
 
-      - name: Create or Update GitHub Release
+      - name: Generate version.json for in-app update checks
+        run: |
+          TAG="${{ needs.meta.outputs.release_tag }}"
+          CODE="${{ needs.meta.outputs.version_code }}"
+          NAME="${{ needs.meta.outputs.version_name }}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          cat > dist/version.json <<EOF
+          {
+            "versionCode": ${CODE},
+            "versionName": "${NAME}",
+            "tag": "${TAG}",
+            "apkUrl": "${BASE}/PCConnector.apk",
+            "exeUrl": "${BASE}/PCConnector-Setup-x64.exe",
+            "releaseUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          }
+          EOF
+
+      - name: Publish unique versioned GitHub Release (${{ needs.meta.outputs.release_tag }})
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag || 'v1.0.0' }}
-          name: PC Connector ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || github.event.inputs.release_tag || 'v1.0.0' }}
+          tag_name: ${{ needs.meta.outputs.release_tag }}
+          name: PC Connector ${{ needs.meta.outputs.release_tag }}
+          make_latest: true
           draft: false
           prerelease: false
           generate_release_notes: true
           files: |
             dist/PCConnector.apk
             dist/PCConnector-Setup-x64.exe
+            dist/version.json

@@ -84,6 +84,7 @@ public partial class MainWindow : Window
         FilesTitle.Text = Localization.Get(l, "files_title");
         NotesTitle.Text = Localization.Get(l, "notes_title");
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
+        UpdateBtn.Content = l == "bn" ? "আপডেট চেক" : "Check Update";
         UpdateStatus(_server.ConnectedDeviceName);
     }
 
@@ -176,6 +177,48 @@ public partial class MainWindow : Window
         _store.Settings.Theme = _store.Settings.Theme == "dark" ? "light" : "dark";
         _store.Save();
         App.ApplyTheme(_store.Settings.Theme);
+    }
+
+    private async void UpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateBtn.IsEnabled = false;
+        try
+        {
+            var info = await UpdateChecker.CheckAsync();
+            bool bn = _store.Settings.Language == "bn";
+            if (!string.IsNullOrWhiteSpace(info.ErrorMessage))
+            {
+                MessageBox.Show(this, bn ? $"আপডেট চেক করা যায়নি: {info.ErrorMessage}" : $"Update check failed: {info.ErrorMessage}", "PC Connector");
+            }
+            else if (info.HasUpdate)
+            {
+                var answer = MessageBox.Show(
+                    this,
+                    bn
+                        ? $"নতুন ভার্সন পাওয়া গেছে: v{info.LatestVersion}\n(বর্তমান: v{info.CurrentVersion})\n\nএখনই ডাউনলোড করবেন?"
+                        : $"New version available: v{info.LatestVersion}\n(Current: v{info.CurrentVersion})\n\nDownload now?",
+                    "PC Connector Update",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo(info.DownloadUrl) { UseShellExecute = true });
+                }
+            }
+            else
+            {
+                MessageBox.Show(
+                    this,
+                    bn
+                        ? $"আপনি সর্বশেষ ভার্সন ব্যবহার করছেন (v{info.CurrentVersion})।"
+                        : $"You are on the latest version (v{info.CurrentVersion}).",
+                    "PC Connector");
+            }
+        }
+        finally
+        {
+            UpdateBtn.IsEnabled = true;
+        }
     }
 
     private void DisconnectBtn_Click(object sender, RoutedEventArgs e)

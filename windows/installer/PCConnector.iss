@@ -1,5 +1,7 @@
 #define MyAppName "PC Connector"
+#ifndef MyAppVersion
 #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "PC Connector"
 #define MyAppExeName "PCConnector.exe"
 

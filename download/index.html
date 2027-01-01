@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>PC Connector — Auto Download</title>
   <style>
     :root {
@@ -15,6 +16,7 @@
       --accent: #0f4c81;
       --accent-text: #ffffff;
       --secondary: #f1f5f9;
+      --ok: #15803d;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -26,6 +28,7 @@
         --accent: #2563eb;
         --accent-text: #ffffff;
         --secondary: #1e293b;
+        --ok: #4ade80;
       }
     }
     * { box-sizing: border-box; }
@@ -50,22 +53,20 @@
       text-align: center;
     }
     .logo {
-      width: 72px;
-      height: 72px;
+      width: 76px;
+      height: 76px;
       margin: 0 auto 14px;
       display: block;
       border-radius: 16px;
     }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 24px;
+    h1 { margin: 0 0 4px; font-size: 24px; }
+    .ver {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ok);
     }
-    p {
-      margin: 0 0 18px;
-      font-size: 14px;
-      line-height: 1.55;
-      color: var(--muted);
-    }
+    p { margin: 0 0 16px; font-size: 14px; line-height: 1.55; color: var(--muted); }
     .status {
       padding: 12px 14px;
       border-radius: 10px;
@@ -74,10 +75,7 @@
       margin-bottom: 18px;
       font-weight: 600;
     }
-    .btns {
-      display: grid;
-      gap: 10px;
-    }
+    .btns { display: grid; gap: 10px; }
     a.btn {
       display: block;
       text-decoration: none;
@@ -106,6 +104,7 @@
   <main class="card">
     <img src="./logo.svg" alt="PC Connector" class="logo" />
     <h1>PC Connector</h1>
+    <div id="versionText" class="ver">সর্বশেষ ভার্সন খোঁজা হচ্ছে…</div>
     <p id="subtitle">ডিভাইস শনাক্ত করা হচ্ছে… / Detecting your device…</p>
 
     <div id="status" class="status">একটু অপেক্ষা করুন…</div>
@@ -113,66 +112,91 @@
     <div class="btns">
       <a id="androidBtn" class="btn" href="#">Android অ্যাপ ডাউনলোড (.apk)</a>
       <a id="windowsBtn" class="btn" href="#">Windows 10 / 11 সফটওয়্যার ডাউনলোড (.exe)</a>
-      <a id="releaseBtn" class="btn" href="https://github.com/SaiedAhammad/Pc-Connector/releases/latest">সব ফাইল দেখুন (GitHub Releases)</a>
+      <a id="releaseBtn" class="btn" href="https://github.com/SaiedAhammad/Pc-Connector/releases/latest">সব ভার্সন দেখুন (GitHub Releases)</a>
     </div>
 
-    <p class="note" id="compatNote">
-      Windows 10 ও Windows 11 (64-bit)-এ সম্পূর্ণভাবে চলে। পুরনো Windows 7 / 8 / 8.1-এ আধুনিক .NET 8 সমর্থিত নয় (আর Windows 9 নামের কোনো ভার্সন নেই)।<br />
-      সর্বশেষ GitHub Release থেকে অটোমেটিক ফাইল সিলেক্ট হয়।
+    <p class="note">
+      লিংকটি সবসময় সর্বশেষ ভার্সন (uncached) সরাসরি ডাউনলোড করে।<br />
+      টিপস: Fixed Android release key GitHub Secrets-এ যোগ না করা পর্যন্ত আপডেটের আগে পুরনো APK একবার আনইনস্টল করে নতুনটি ইনস্টল করতে হতে পারে।
     </p>
   </main>
 
   <script>
     (function () {
-      var REPO_OWNER = "__GITHUB_OWNER__";
-      var REPO_NAME = "__GITHUB_REPO__";
-
-      if (REPO_OWNER.indexOf("__") === 0) {
-        var hostParts = window.location.hostname.split(".");
-        var pathParts = window.location.pathname.split("/").filter(Boolean);
-        if (hostParts.length >= 3 && hostParts[1] === "github") {
-          REPO_OWNER = hostParts[0];
-          REPO_NAME = pathParts[0] || "Pc-Connector";
-        } else {
-          REPO_OWNER = "SaiedAhammad";
-          REPO_NAME = "Pc-Connector";
-        }
-      }
-
-      var baseUrl = "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest/download/";
-      var releasePage = "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest";
-
-      var apkUrl = baseUrl + "PCConnector.apk";
-      var exeUrl = baseUrl + "PCConnector-Setup-x64.exe";
+      var REPO_OWNER = "SaiedAhammad";
+      var REPO_NAME = "Pc-Connector";
+      var apiUrl = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest?t=" + Date.now();
+      var fallbackBase = "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest/download/";
 
       var androidBtn = document.getElementById("androidBtn");
       var windowsBtn = document.getElementById("windowsBtn");
       var releaseBtn = document.getElementById("releaseBtn");
       var statusEl = document.getElementById("status");
       var subtitleEl = document.getElementById("subtitle");
-
-      androidBtn.href = apkUrl;
-      windowsBtn.href = exeUrl;
-      releaseBtn.href = releasePage;
+      var versionEl = document.getElementById("versionText");
 
       var ua = navigator.userAgent || "";
       var isAndroid = /Android/i.test(ua);
       var isWindows = /Windows/i.test(ua);
 
-      if (isAndroid) {
-        subtitleEl.textContent = "Android ফোন শনাক্ত হয়েছে!";
-        statusEl.textContent = "আপনার ফোনের জন্য PCConnector.apk অটোমেটিক ডাউনলোড শুরু হচ্ছে…";
-        androidBtn.classList.add("primary");
-        setTimeout(function () { window.location.href = apkUrl; }, 900);
-      } else if (isWindows) {
-        subtitleEl.textContent = "Windows ল্যাপটপ/PC শনাক্ত হয়েছে!";
-        statusEl.textContent = "আপনার ল্যাপটপের জন্য PCConnector-Setup-x64.exe অটোমেটিক ডাউনলোড শুরু হচ্ছে…";
-        windowsBtn.classList.add("primary");
-        setTimeout(function () { window.location.href = exeUrl; }, 900);
-      } else {
-        subtitleEl.textContent = "আপনার ডিভাইস অনুযায়ী নিচের বাটন থেকে ডাউনলোড করুন।";
-        statusEl.textContent = "অটো-ডিটেকশন: Android ফোন হলে .apk, Windows 10/11 হলে .exe সিলেক্ট হবে।";
+      function startWithUrls(apkUrl, exeUrl, releasePage, label) {
+        androidBtn.href = apkUrl;
+        windowsBtn.href = exeUrl;
+        releaseBtn.href = releasePage;
+        versionEl.textContent = label;
+
+        if (isAndroid) {
+          subtitleEl.textContent = "Android ফোন শনাক্ত হয়েছে!";
+          statusEl.textContent = "সর্বশেষ APK (" + label + ") অটোমেটিক ডাউনলোড হচ্ছে…";
+          androidBtn.classList.add("primary");
+          setTimeout(function () { window.location.href = apkUrl; }, 800);
+        } else if (isWindows) {
+          subtitleEl.textContent = "Windows ল্যাপটপ/PC শনাক্ত হয়েছে!";
+          statusEl.textContent = "সর্বশেষ Windows ইনস্টলার (" + label + ") অটোমেটিক ডাউনলোড হচ্ছে…";
+          windowsBtn.classList.add("primary");
+          setTimeout(function () { window.location.href = exeUrl; }, 800);
+        } else {
+          subtitleEl.textContent = "আপনার ডিভাইস অনুযায়ী নিচের বাটন থেকে ডাউনলোড করুন।";
+          statusEl.textContent = "অটো-ডিটেকশন চালু আছে: Android হলে .apk, Windows 10/11 হলে .exe সিলেক্ট হবে।";
+        }
       }
+
+      fetch(apiUrl, { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          var ts = Date.now();
+          if (!data || !data.assets) {
+            startWithUrls(
+              fallbackBase + "PCConnector.apk?t=" + ts,
+              fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts,
+              "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest",
+              "Latest Release"
+            );
+            return;
+          }
+          var apkUrl = "";
+          var exeUrl = "";
+          for (var i = 0; i < data.assets.length; i++) {
+            var a = data.assets[i];
+            if (a.name === "PCConnector.apk") apkUrl = a.browser_download_url;
+            if (a.name === "PCConnector-Setup-x64.exe") exeUrl = a.browser_download_url;
+          }
+          startWithUrls(
+            apkUrl || (fallbackBase + "PCConnector.apk?t=" + ts),
+            exeUrl || (fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts),
+            data.html_url || ("https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest"),
+            data.tag_name || "Latest"
+          );
+        })
+        .catch(function () {
+          var ts = Date.now();
+          startWithUrls(
+            fallbackBase + "PCConnector.apk?t=" + ts,
+            fallbackBase + "PCConnector-Setup-x64.exe?t=" + ts,
+            "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest",
+            "Latest Release"
+          );
+        });
     })();
   </script>
 </body>

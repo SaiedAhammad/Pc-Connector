@@ -13,6 +13,8 @@ import com.pcconnector.app.core.Protocol
 import com.pcconnector.app.core.SecurityStore
 import com.pcconnector.app.core.TransferItem
 import com.pcconnector.app.core.TrustedPc
+import com.pcconnector.app.core.UpdateChecker
+import com.pcconnector.app.core.UpdateInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +68,9 @@ data class MainUiState(
     val guestLinkFileName: String = "",
     val guestLinkToken: String = "",
     val guestLinkExpiresAtMs: Long = 0L,
+    val checkingUpdate: Boolean = false,
+    val updateCheckedOnce: Boolean = false,
+    val updateInfo: UpdateInfo? = null,
     val activeTab: Int = 0
 )
 
@@ -89,6 +94,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         scanNetwork()
+        checkForUpdates(notifyIfFound = true)
+    }
+
+    fun checkForUpdates(notifyIfFound: Boolean = false) {
+        if (_state.value.checkingUpdate) return
+        _state.update { it.copy(checkingUpdate = true) }
+        viewModelScope.launch {
+            val info = UpdateChecker.check()
+            _state.update {
+                it.copy(
+                    checkingUpdate = false,
+                    updateCheckedOnce = true,
+                    updateInfo = info
+                )
+            }
+            if (notifyIfFound && info.hasUpdate) {
+                UpdateChecker.showUpdateNotification(
+                    getApplication(),
+                    info,
+                    isBangla = _state.value.language == "bn"
+                )
+            }
+        }
     }
 
     fun selectTab(index: Int) {

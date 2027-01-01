@@ -33,6 +33,8 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="DisconnectBtn" Content="Disconnect" Visibility="Collapsed" Click="DisconnectBtn_Click"
                             Padding="12,6" Margin="0,0,8,0" Background="{DynamicResource DangerBrush}" Foreground="White" BorderThickness="0"/>
+                    <Button x:Name="UpdateBtn" Content="Check Update" Click="UpdateBtn_Click"
+                            Padding="12,6" Margin="0,0,8,0" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
                     <Button x:Name="LangBtn" Content="English / বাংলা" Click="LangBtn_Click"
                             Padding="12,6" Margin="0,0,8,0" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
                     <Button x:Name="ThemeBtn" Content="Light / Dark" Click="ThemeBtn_Click"
