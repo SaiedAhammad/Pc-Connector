@@ -1,7 +1,5 @@
 package com.pcconnector.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pcconnector.app.BuildConfig
 import com.pcconnector.app.R
+import com.pcconnector.app.core.CreatorAttribution
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,76 +65,54 @@ fun MoreScreen(
             fontWeight = FontWeight.Bold
         )
 
-        // Creator Profile (Circular Photo + Dua Request + Copyright)
-        CreatorCreditCard(bn = bn)
-
-        // Logged-in User Account Card
+        // 1. TOP: Theme & Language
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (bn) "ব্যবহারকারীর অ্যাকাউন্ট" else "User Account",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (userEmail.isNotBlank()) "$userName · $userEmail"
-                        else if (bn) "এখনো লগইন করা হয়নি" else "Not logged in yet",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(onClick = onEditAccount) {
-                    Text(
-                        if (userEmail.isNotBlank()) (if (bn) "পরিবর্তন" else "Edit")
-                        else (if (bn) "লগইন" else "Login")
-                    )
-                }
-            }
-        }
-
-        // Instructions / Help Menu (Bangla guides for every single section)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (bn) "ব্যবহার নির্দেশনা (কোনটা কীভাবে কাজ করে)" else "Instructions & Guides",
-                    fontWeight = FontWeight.SemiBold
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.theme_label), fontWeight = FontWeight.SemiBold)
+                val modes = listOf(
+                    "light" to if (bn) "সাদা" else "White",
+                    "dark" to if (bn) "কালো" else "Black",
+                    "blue" to if (bn) "নীল" else "Blue"
                 )
-                Text(
-                    text = if (bn) {
-                        "যেকোনো অপশনে চাপ দিলে বাংলায় ধাপে ধাপে নিয়ম দেখতে পারবেন।"
-                    } else {
-                        "Tap any section below to view its step-by-step guide."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                AppGuides.allSections.forEach { section ->
-                    OutlinedButton(
-                        onClick = { onOpenGuide(section.key) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (bn) "ℹ️ ${section.titleBn}" else "ℹ️ ${section.titleEn}")
+                val activeThemeKey = when (state.themeMode) {
+                    "light" -> "light"
+                    "dark" -> "dark"
+                    else -> "blue"
+                }
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { idx, pair ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
+                            selected = activeThemeKey == pair.first,
+                            onClick = { onThemeChange(pair.first) }
+                        ) {
+                            Text(pair.second)
+                        }
                     }
                 }
-                TextButton(
-                    onClick = onResetGuides,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(if (bn) "সব পপআপ নির্দেশনা আবার দেখুন" else "Reset All Guide Popups")
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(stringResource(R.string.language_label), fontWeight = FontWeight.SemiBold)
+                val langs = listOf("bn" to "বাংলা", "en" to "English")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    langs.forEachIndexed { idx, pair ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(idx, langs.size),
+                            selected = state.language == pair.first,
+                            onClick = { onLanguageChange(pair.first) }
+                        ) {
+                            Text(pair.second)
+                        }
+                    }
                 }
             }
         }
 
-        // App Updates Card
+        // 2. TOP: App Updates Card
         val info = state.updateInfo
         Card(
             colors = CardDefaults.cardColors(
@@ -191,10 +168,7 @@ fun MoreScreen(
 
                     if (info?.hasUpdate == true) {
                         Button(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
-                                runCatching { context.startActivity(intent) }
-                            },
+                            onClick = { CreatorAttribution.openExternalUrl(context, info.downloadUrl) },
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(if (bn) "নতুন APK" else "Download")
@@ -204,60 +178,37 @@ fun MoreScreen(
             }
         }
 
-        // Language selector
+        // 3. MIDDLE: Logged-in User Account Card
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.language_label), fontWeight = FontWeight.SemiBold)
-                val langs = listOf("bn" to "বাংলা", "en" to "English")
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    langs.forEachIndexed { idx, pair ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(idx, langs.size),
-                            selected = state.language == pair.first,
-                            onClick = { onLanguageChange(pair.first) }
-                        ) {
-                            Text(pair.second)
-                        }
-                    }
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (bn) "ব্যবহারকারীর অ্যাকাউন্ট" else "User Account",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (userEmail.isNotBlank()) "$userName · $userEmail"
+                        else if (bn) "এখনো লগইন করা হয়নি" else "Not logged in yet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(onClick = onEditAccount) {
+                    Text(
+                        if (userEmail.isNotBlank()) (if (bn) "পরিবর্তন" else "Edit")
+                        else (if (bn) "লগইন" else "Login")
+                    )
                 }
             }
         }
 
-        // Theme selector
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.theme_label), fontWeight = FontWeight.SemiBold)
-                val modes = listOf(
-                    "light" to if (bn) "সাদা" else "White",
-                    "dark" to if (bn) "কালো" else "Black",
-                    "blue" to if (bn) "নীল" else "Blue"
-                )
-                val activeThemeKey = when (state.themeMode) {
-                    "light" -> "light"
-                    "dark" -> "dark"
-                    else -> "blue"
-                }
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { idx, pair ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
-                            selected = activeThemeKey == pair.first,
-                            onClick = { onThemeChange(pair.first) }
-                        ) {
-                            Text(pair.second)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Trusted PCs
+        // 4. MIDDLE: Saved / Trusted PCs
         Text(
             text = stringResource(R.string.trusted_pcs_title),
             style = MaterialTheme.typography.titleSmall,
@@ -301,22 +252,44 @@ fun MoreScreen(
             }
         }
 
-        // All 15 modules status
+        // 5. BOTTOM: Instructions & Guides
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = if (bn) "সকল ফিচার (আইটেম ১–১৫) যুক্ত করা হয়েছে" else "All Features Implemented (Items 1–15)",
+                    text = if (bn) "ব্যবহার নির্দেশনা" else "Instructions & Guides",
                     fontWeight = FontWeight.SemiBold
                 )
-                Text("✓ 1–6. Discovery, TLS Security, Mouse/Bangla Keyboard, Files & Bubble Drop", style = MaterialTheme.typography.bodySmall)
-                Text("✓ 7–10. Gyro, Voice, Clipboard, Media/Slides, Power & Guest QR (10m)", style = MaterialTheme.typography.bodySmall)
-                Text("✓ 11–12. PC Sound (WASAPI), Live Remote Screen & CPU/RAM/Disk Stats", style = MaterialTheme.typography.bodySmall)
-                Text("✓ 13–15. Webcam/Mic guide (OBS), Game Controller, Virtual Displays & Tablet", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = if (bn) {
+                        "যেকোনো অপশনে চাপ দিলে বাংলায় ধাপে ধাপে নিয়ম দেখতে পারবেন।"
+                    } else {
+                        "Tap any section below to view its step-by-step guide."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AppGuides.allSections.forEach { section ->
+                    OutlinedButton(
+                        onClick = { onOpenGuide(section.key) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (bn) "ℹ️ ${section.titleBn}" else "ℹ️ ${section.titleEn}")
+                    }
+                }
+                TextButton(
+                    onClick = onResetGuides,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(if (bn) "সব পপআপ নির্দেশনা আবার দেখুন" else "Reset All Guide Popups")
+                }
             }
         }
+
+        // 6. BOTTOM: Creator Profile Card (Circular Photo + Dua + Facebook ID/Page + Copyright)
+        CreatorCreditCard(bn = bn)
 
         Spacer(modifier = Modifier.height(16.dp))
     }

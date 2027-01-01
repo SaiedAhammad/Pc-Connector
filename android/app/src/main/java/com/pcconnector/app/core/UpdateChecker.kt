@@ -117,7 +117,10 @@ object UpdateChecker {
             nm.createNotificationChannel(channel)
         }
 
-        val downloadIntent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+        val downloadIntent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, 0, downloadIntent, flags)
 

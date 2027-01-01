@@ -1,34 +1,64 @@
 package com.pcconnector.app.ui
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -43,20 +73,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pcconnector.app.R
 import com.pcconnector.app.core.ConnectorClient
 import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InputScreen(
     state: MainUiState,
     client: ConnectorClient,
     onLeftHandedChange: (Boolean) -> Unit,
-    onSensitivityChange: (Float) -> Unit
+    onSensitivityChange: (Float) -> Unit,
+    onOpenGuide: () -> Unit
 ) {
     if (state.phase != ConnectionPhase.AUTHENTICATED) {
         Box(
@@ -75,185 +109,368 @@ fun InputScreen(
         return
     }
 
+    val context = LocalContext.current
     val bn = state.language == "bn"
     var modeTab by remember { mutableIntStateOf(0) } // 0 = Mouse Pad, 1 = Graphics Tablet
-    var textToSend by remember { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var liveText by remember { mutableStateOf("") }
+    var gyroEnabled by remember { mutableStateOf(false) }
     val strokePoints = remember { mutableStateListOf<Offset>() }
+
+    val sensorManager = remember { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
+    val gyroSensor = remember { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) }
+
+    DisposableEffect(gyroEnabled) {
+        if (!gyroEnabled || gyroSensor == null) {
+            onDispose { }
+        } else {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent?) {
+                    if (event == null) return
+                    val dx = -event.values[2] * 18f * state.pointerSensitivity
+                    val dy = -event.values[0] * 18f * state.pointerSensitivity
+                    if (abs(dx) > 0.6f || abs(dy) > 0.6f) {
+                        client.sendMouseMove(dx, dy, "gyro")
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+            onDispose { sensorManager.unregisterListener(listener) }
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                client.sendText("$spoken ")
+            }
+        }
+    }
 
     val padSurfaceColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f)
     val padBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
     val dotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
 
+    // Helper: compute live diff between previous text and new text for native phone keyboard typing
+    fun handleLiveKeyboardChange(newValue: String) {
+        val oldValue = liveText
+        var prefixLen = 0
+        val minLen = minOf(oldValue.length, newValue.length)
+        while (prefixLen < minLen && oldValue[prefixLen] == newValue[prefixLen]) {
+            prefixLen++
+        }
+        val deletedCount = oldValue.length - prefixLen
+        repeat(deletedCount) {
+            client.sendKeyEvent("BACKSPACE")
+        }
+        if (newValue.length > prefixLen) {
+            val added = newValue.substring(prefixLen)
+            val lines = added.split("\n")
+            lines.forEachIndexed { idx, segment ->
+                if (segment.isNotEmpty()) {
+                    client.sendText(segment)
+                }
+                if (idx < lines.lastIndex) {
+                    client.sendKeyEvent("ENTER")
+                }
+            }
+        }
+        liveText = newValue
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Sleek 2-tab switcher: Mouse Pad | Graphics Tablet
+        // Top Header: Title | Info button | 3-dot settings menu (Left-Handed, Speed, Mouse/Tablet switch)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val mouseSelected = modeTab == 0
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (mouseSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable { modeTab = 0 }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (bn) "মাউস প্যাড" else "Mouse Pad",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (mouseSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (!mouseSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable { modeTab = 1 }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (bn) "গ্রাফিক্স ট্যাব" else "Graphics Tablet",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (!mouseSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Text(
+                text = if (modeTab == 0) (if (bn) "মাউস ও কীবোর্ড" else "Mouse & Keyboard")
+                else (if (bn) "গ্রাফিক্স ট্যাবলেট" else "Graphics Tablet"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenGuide) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Info",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Options"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(250.dp)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (bn) "ইনপুট অপশন" else "Input Options",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            // Mode Switch: Mouse Pad <-> Graphics Tablet
+                            Button(
+                                onClick = {
+                                    modeTab = if (modeTab == 0) 1 else 0
+                                    menuExpanded = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (modeTab == 0) {
+                                        if (bn) "গ্রাফিক্স ট্যাবে যান" else "Switch to Graphics Tablet"
+                                    } else {
+                                        if (bn) "মাউস প্যাডে ফিরুন" else "Switch to Mouse Pad"
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider()
+
+                            // Left-Handed Mouse (swaps Left/Right click buttons ONLY — never X/Y movement!)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (bn) "বাম হাতি মাউস" else "Left-Handed Mouse",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (bn) "শুধু লেফট/রাইট ক্লিক বদলায়" else "Swaps click buttons only",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.leftHandedMouse,
+                                    onCheckedChange = onLeftHandedChange
+                                )
+                            }
+
+                            // Pointer Speed Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (bn) "মাউস স্পিড" else "Pointer Speed",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${String.format("%.1f", state.pointerSensitivity)}x",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Slider(
+                                    value = state.pointerSensitivity,
+                                    onValueChange = onSensitivityChange,
+                                    valueRange = 0.6f..3.5f,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
         if (modeTab == 0) {
-            // 1. TOP: Compact Left-Handed mode + Pointer speed
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.left_handed_mode),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Switch(checked = state.leftHandedMouse, onCheckedChange = onLeftHandedChange)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${String.format("%.1f", state.pointerSensitivity)}x",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Slider(
-                            value = state.pointerSensitivity,
-                            onValueChange = onSensitivityChange,
-                            valueRange = 0.6f..3.5f,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp)
-                        )
-                    }
-                }
-            }
-
-            // 2. UPPER: Quick Keys row
+            // 1. Quick Keys Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = { client.sendKeyCombo(listOf("CTRL", "C")) },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Text("Ctrl+C", maxLines = 1)
-                }
+                ) { Text("Ctrl+C", maxLines = 1, fontSize = 12.sp) }
                 OutlinedButton(
                     onClick = { client.sendKeyCombo(listOf("CTRL", "V")) },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Text("Ctrl+V", maxLines = 1)
-                }
+                ) { Text("Ctrl+V", maxLines = 1, fontSize = 12.sp) }
                 OutlinedButton(
                     onClick = { client.sendKeyCombo(listOf("ALT", "TAB")) },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Text("Alt+Tab", maxLines = 1)
-                }
+                ) { Text("Alt+Tab", maxLines = 1, fontSize = 12.sp) }
                 OutlinedButton(
                     onClick = { client.sendKeyEvent("ESC") },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
+                ) { Text("Esc", maxLines = 1, fontSize = 12.sp) }
+            }
+
+            // 2. Direct LIVE Phone Keyboard Typing (no Send / Enter / Backspace buttons!)
+            OutlinedTextField(
+                value = liveText,
+                onValueChange = ::handleLiveKeyboardChange,
+                placeholder = {
+                    Text(
+                        if (bn) "এখানে ট্যাপ করে লিখুন — সরাসরি PC-তে টাইপ হবে…"
+                        else "Tap to type live straight to your PC…"
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 2
+            )
+
+            // 3. Compact Input Utilities: Voice (BN/EN), Gyro, Clipboard, On-Screen Keyboard, Screenshot
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "বাংলায় বলুন…")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text("Esc", maxLines = 1)
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (bn) "বাংলা" else "BN Voice", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak English…")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("EN", fontSize = 12.sp)
+                }
+
+                if (gyroEnabled) {
+                    Button(
+                        onClick = { gyroEnabled = false },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (bn) "জাইরো ON" else "Gyro ON", fontSize = 12.sp)
+                    }
+                } else {
+                    OutlinedButton(
+                        enabled = gyroSensor != null,
+                        onClick = { gyroEnabled = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.ScreenRotation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (bn) "জাইরো" else "Gyro", fontSize = 12.sp)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (!clip.isNullOrEmpty()) client.sendClipboard(clip)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (bn) "ক্লিপ → PC" else "Paste→PC", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { client.sendKeyCombo(listOf("WIN", "CTRL", "O")) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (bn) "OSK" else "OSK", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { client.sendKeyCombo(listOf("WIN", "SHIFT", "S")) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Screenshot, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (bn) "স্ক্রিনশট" else "Snip", fontSize = 12.sp)
                 }
             }
 
-            // 3. MIDDLE: Bangla / English text box
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            if (state.lastPcClipboard.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedTextField(
-                        value = textToSend,
-                        onValueChange = { textToSend = it },
-                        placeholder = { Text(stringResource(R.string.type_text_hint)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 2
+                    Text(
+                        text = state.lastPcClipboard.take(45),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(
-                            onClick = {
-                                if (textToSend.isNotEmpty()) {
-                                    client.sendText(textToSend)
-                                    textToSend = ""
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(stringResource(R.string.send))
-                        }
-                        OutlinedButton(onClick = { client.sendKeyEvent("ENTER") }) {
-                            Text("Enter")
-                        }
-                        OutlinedButton(onClick = { client.sendKeyEvent("BACKSPACE") }) {
-                            Text("⌫")
-                        }
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("PC Connector", state.lastPcClipboard))
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (bn) "কপি নিন" else "Copy", fontSize = 11.sp)
                     }
                 }
             }
 
-            // 4. BOTTOM: Larger Translucent Frosted Touchpad
+            // 4. Big Translucent Touchpad (pointer X/Y NEVER reversed by left-handed mode!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -261,7 +478,7 @@ fun InputScreen(
                     .clip(RoundedCornerShape(20.dp))
                     .background(padSurfaceColor)
                     .border(1.5.dp, padBorderColor, RoundedCornerShape(20.dp))
-                    .pointerInput(state.pointerSensitivity, state.leftHandedMouse) {
+                    .pointerInput(state.pointerSensitivity) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             val downTime = System.currentTimeMillis()
@@ -350,146 +567,134 @@ fun InputScreen(
                 )
             }
 
-            // Physical Left / Right click buttons directly beneath the big pad
+            // Physical Left / Right click buttons (Left-Handed mode ONLY swaps these two buttons!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val leftLabel = if (state.leftHandedMouse) stringResource(R.string.right_click) else stringResource(R.string.left_click)
-                val rightLabel = if (state.leftHandedMouse) stringResource(R.string.left_click) else stringResource(R.string.right_click)
+                val firstButton = if (state.leftHandedMouse) "right" else "left"
+                val secondButton = if (state.leftHandedMouse) "left" else "right"
+                val firstLabel = if (state.leftHandedMouse) stringResource(R.string.right_click) else stringResource(R.string.left_click)
+                val secondLabel = if (state.leftHandedMouse) stringResource(R.string.left_click) else stringResource(R.string.right_click)
 
                 OutlinedButton(
-                    onClick = { client.sendMouseButton("left", "click") },
+                    onClick = { client.sendMouseButton(firstButton, "click") },
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Text(leftLabel, fontWeight = FontWeight.SemiBold)
+                    Text(firstLabel, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
-                    onClick = { client.sendMouseButton("right", "click") },
+                    onClick = { client.sendMouseButton(secondButton, "click") },
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Text(rightLabel, fontWeight = FontWeight.SemiBold)
+                    Text(secondLabel, fontWeight = FontWeight.SemiBold)
                 }
             }
         } else {
-            // FULL-SIZE GRAPHICS TABLET PAD (430.dp)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            // HUGE GRAPHICS TABLET PAD (480.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (bn) "বড় গ্রাফিক্স ট্যাবলেট প্যাড" else "Large Graphics Tablet Pad",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (bn) "আঙুল বা স্টাইলাস দিয়ে আঁকুন — সরাসরি PC-তে Paint/Photoshop/Krita-তে আঁকা হবে।" else "Draw with finger or stylus — maps directly to your PC screen.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(onClick = { strokePoints.clear() }) {
-                            Text(if (bn) "মুছুন" else "Clear")
-                        }
-                    }
+                OutlinedButton(
+                    onClick = { client.sendKeyCombo(listOf("CTRL", "Z")) },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "Undo" else "Undo") }
+                OutlinedButton(
+                    onClick = { client.sendKeyCombo(listOf("CTRL", "Y")) },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "Redo" else "Redo") }
+                OutlinedButton(
+                    onClick = { strokePoints.clear() },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "মুছুন" else "Clear") }
+            }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { client.sendKeyCombo(listOf("CTRL", "Z")) },
-                            modifier = Modifier.weight(1f)
-                        ) { Text(if (bn) "Undo (Ctrl+Z)" else "Undo") }
-                        OutlinedButton(
-                            onClick = { client.sendKeyCombo(listOf("CTRL", "Y")) },
-                            modifier = Modifier.weight(1f)
-                        ) { Text(if (bn) "Redo (Ctrl+Y)" else "Redo") }
-                    }
-
-                    val glowLine = Color(0xFF38BDF8)
-                    val coreLine = MaterialTheme.colorScheme.primary
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(430.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(padSurfaceColor)
-                            .border(1.5.dp, padBorderColor, RoundedCornerShape(20.dp))
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = { pos ->
-                                        strokePoints.add(pos)
-                                        client.sendTabletPointer(
-                                            (pos.x / size.width).coerceIn(0f, 1f),
-                                            (pos.y / size.height).coerceIn(0f, 1f),
-                                            "down"
-                                        )
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        val pos = change.position
-                                        strokePoints.add(pos)
-                                        client.sendTabletPointer(
-                                            (pos.x / size.width).coerceIn(0f, 1f),
-                                            (pos.y / size.height).coerceIn(0f, 1f),
-                                            "move"
-                                        )
-                                    },
-                                    onDragEnd = {
-                                        client.sendTabletPointer(0.5f, 0.5f, "up")
-                                    },
-                                    onDragCancel = {
-                                        client.sendTabletPointer(0.5f, 0.5f, "up")
-                                    }
+            val glowLine = Color(0xFF38BDF8)
+            val coreLine = MaterialTheme.colorScheme.primary
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(480.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(padSurfaceColor)
+                    .border(1.5.dp, padBorderColor, RoundedCornerShape(20.dp))
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { pos ->
+                                strokePoints.add(pos)
+                                client.sendTabletPointer(
+                                    (pos.x / size.width).coerceIn(0f, 1f),
+                                    (pos.y / size.height).coerceIn(0f, 1f),
+                                    "down"
                                 )
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val pos = change.position
+                                strokePoints.add(pos)
+                                client.sendTabletPointer(
+                                    (pos.x / size.width).coerceIn(0f, 1f),
+                                    (pos.y / size.height).coerceIn(0f, 1f),
+                                    "move"
+                                )
+                            },
+                            onDragEnd = {
+                                client.sendTabletPointer(0.5f, 0.5f, "up")
+                            },
+                            onDragCancel = {
+                                client.sendTabletPointer(0.5f, 0.5f, "up")
                             }
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val step = 40.dp.toPx()
-                            var gx = step
-                            while (gx < size.width) {
-                                var gy = step
-                                while (gy < size.height) {
-                                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(gx, gy))
-                                    gy += step
-                                }
-                                gx += step
-                            }
-                            for (i in 1 until strokePoints.size) {
-                                val a = strokePoints[i - 1]
-                                val b = strokePoints[i]
-                                if ((b - a).getDistance() < 90f) {
-                                    drawLine(glowLine.copy(alpha = 0.28f), a, b, strokeWidth = 11f, cap = StrokeCap.Round)
-                                    drawLine(coreLine, a, b, strokeWidth = 5f, cap = StrokeCap.Round)
-                                }
-                            }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val step = 40.dp.toPx()
+                    var gx = step
+                    while (gx < size.width) {
+                        var gy = step
+                        while (gy < size.height) {
+                            drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(gx, gy))
+                            gy += step
                         }
-                        if (strokePoints.isEmpty()) {
-                            Text(
-                                text = if (bn) "এখানে আঁকুন\n(পুরো স্ক্রিনের অনুপাতে PC-তে যাবে)" else "Draw here\n(Full-screen absolute mapping to PC)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(16.dp)
-                            )
+                        gx += step
+                    }
+                    for (i in 1 until strokePoints.size) {
+                        val a = strokePoints[i - 1]
+                        val b = strokePoints[i]
+                        if ((b - a).getDistance() < 90f) {
+                            drawLine(glowLine.copy(alpha = 0.28f), a, b, strokeWidth = 11f, cap = StrokeCap.Round)
+                            drawLine(coreLine, a, b, strokeWidth = 5f, cap = StrokeCap.Round)
                         }
                     }
                 }
+                if (strokePoints.isEmpty()) {
+                    Text(
+                        text = if (bn) "এখানে আঁকুন — সরাসরি PC-তে Paint/Photoshop/Krita-তে আঁকা হবে"
+                        else "Draw here — maps directly to your PC screen",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(16.dp)
+                    )
+                }
             }
+            Text(
+                text = if (bn) "মাউস প্যাডে ফিরতে উপরের (⋮) মেনুতে চাপ দিন।"
+                else "Tap the top-right (⋮) menu to switch back to Mouse Pad.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }

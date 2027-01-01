@@ -57,7 +57,9 @@ class SecurityStore(context: Context) {
 
     var hasSeenWelcomeGuide: Boolean
         get() = prefs.getBoolean("seen_welcome_guide_v1", false)
-        set(value) = prefs.edit().putBoolean("seen_welcome_guide_v1", value).apply()
+        set(value) {
+            prefs.edit().putBoolean("seen_welcome_guide_v1", value).commit()
+        }
 
     var userEmail: String
         get() = prefs.getString("user_email", "") ?: ""
@@ -69,13 +71,15 @@ class SecurityStore(context: Context) {
 
     var userAccountConfirmed: Boolean
         get() = prefs.getBoolean("user_account_confirmed", false)
-        set(value) = prefs.edit().putBoolean("user_account_confirmed", value).apply()
+        set(value) {
+            prefs.edit().putBoolean("user_account_confirmed", value).commit()
+        }
 
     fun hasSeenTabGuide(tabKey: String): Boolean =
         prefs.getBoolean("seen_tab_guide_$tabKey", false)
 
     fun markTabGuideSeen(tabKey: String) {
-        prefs.edit().putBoolean("seen_tab_guide_$tabKey", true).apply()
+        prefs.edit().putBoolean("seen_tab_guide_$tabKey", true).commit()
     }
 
     fun resetAllGuides() {
@@ -84,7 +88,7 @@ class SecurityStore(context: Context) {
         listOf("connect", "input", "files", "remote", "tools", "settings").forEach {
             editor.putBoolean("seen_tab_guide_$it", false)
         }
-        editor.apply()
+        editor.commit()
     }
 
     fun getTrustedPcs(): List<TrustedPc> {

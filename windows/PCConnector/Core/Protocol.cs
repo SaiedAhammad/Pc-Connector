@@ -125,16 +125,16 @@ public static class Protocol
         if (payload.Length > MaxFrameSize)
             throw new IOException($"Payload too large: {payload.Length}");
 
-        var header = new byte[8];
-        header[0] = Magic0;
-        header[1] = Magic1;
-        header[2] = Version;
-        header[3] = type;
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4, 4), payload.Length);
-
-        await stream.WriteAsync(header, ct);
+        var packet = new byte[8 + payload.Length];
+        packet[0] = Magic0;
+        packet[1] = Magic1;
+        packet[2] = Version;
+        packet[3] = type;
+        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(4, 4), payload.Length);
         if (payload.Length > 0)
-            await stream.WriteAsync(payload, ct);
+            Buffer.BlockCopy(payload, 0, packet, 8, payload.Length);
+
+        await stream.WriteAsync(packet, ct);
         await stream.FlushAsync(ct);
     }
 

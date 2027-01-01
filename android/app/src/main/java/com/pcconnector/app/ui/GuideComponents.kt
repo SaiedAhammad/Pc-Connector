@@ -1,7 +1,5 @@
 package com.pcconnector.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -347,9 +345,7 @@ fun CreatorCreditCard(
             ) {
                 OutlinedButton(
                     onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CreatorAttribution.FACEBOOK_PROFILE_URL)))
-                        }
+                        CreatorAttribution.openExternalUrl(context, CreatorAttribution.FACEBOOK_PROFILE_URL)
                     },
                     modifier = Modifier.weight(1f)
                 ) {
@@ -357,9 +353,7 @@ fun CreatorCreditCard(
                 }
                 OutlinedButton(
                     onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CreatorAttribution.FACEBOOK_PAGE_URL)))
-                        }
+                        CreatorAttribution.openExternalUrl(context, CreatorAttribution.FACEBOOK_PAGE_URL)
                     },
                     modifier = Modifier.weight(1f)
                 ) {

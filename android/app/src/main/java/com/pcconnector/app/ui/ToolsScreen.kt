@@ -1,5 +1,7 @@
 package com.pcconnector.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
@@ -9,6 +11,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,13 +27,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -47,21 +63,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pcconnector.app.R
 import com.pcconnector.app.core.ConnectorClient
+import com.pcconnector.app.core.PhoneCameraMicStreamer
 import kotlinx.coroutines.delay
 
 @Composable
 fun ToolsScreen(
     state: MainUiState,
     client: ConnectorClient,
+    camMicStreamer: PhoneCameraMicStreamer,
+    selectedTool: String?,
+    onSelectTool: (String?) -> Unit,
+    onRequestMediaPermissions: (onGranted: () -> Unit) -> Unit,
     onToggleAudio: (Boolean) -> Unit,
     onMutePcChange: (Boolean) -> Unit,
     onToggleScreen: (Boolean) -> Unit,
@@ -88,14 +111,27 @@ fun ToolsScreen(
         return
     }
 
-    LaunchedEffect(state.phase) {
-        while (state.phase == ConnectionPhase.AUTHENTICATED) {
-            onRefreshStats()
-            delay(3000)
+    var cameraRunning by remember { mutableStateOf(camMicStreamer.isCameraRunning) }
+    var micRunning by remember { mutableStateOf(camMicStreamer.isMicRunning) }
+    var frontCamera by remember { mutableStateOf(camMicStreamer.useFrontCamera) }
+    var camMicError by remember { mutableStateOf(camMicStreamer.lastError) }
+    var gyroSteering by remember { mutableStateOf(false) }
+    var audioPacketCount by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(state.phase, selectedTool, state.audioStreaming) {
+        if (selectedTool == "audio" && state.audioStreaming) {
+            while (selectedTool == "audio" && state.audioStreaming) {
+                audioPacketCount = client.audioFramesReceived
+                delay(500)
+            }
+        }
+        if (selectedTool == "stats") {
+            while (state.phase == ConnectionPhase.AUTHENTICATED && selectedTool == "stats") {
+                onRefreshStats()
+                delay(2500)
+            }
         }
     }
-
-    var gyroSteering by remember { mutableStateOf(false) }
 
     DisposableEffect(gyroSteering) {
         if (!gyroSteering) {
@@ -121,6 +157,18 @@ fun ToolsScreen(
         }
     }
 
+    fun copyUrl(label: String, url: String) {
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label, url))
+            Toast.makeText(
+                context,
+                if (bn) "কপি হয়েছে: $url" else "Copied: $url",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -128,277 +176,588 @@ fun ToolsScreen(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live PC CPU / RAM / Disk Stats
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bn) "PC সিস্টেম তথ্য (লাইভ)" else "Live PC Stats",
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(onClick = onRefreshStats) {
-                        Text(if (bn) "রিফ্রেশ" else "Refresh")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StatMiniBox("CPU", "${state.pcCpuPercent.toInt()}%", Modifier.weight(1f))
-                    StatMiniBox("RAM", "${String.format("%.1f", state.pcRamUsedGb)}/${String.format("%.0f", state.pcRamTotalGb)}G", Modifier.weight(1f))
-                    StatMiniBox("Disk", "${state.pcDiskFreeGb.toInt()}G", Modifier.weight(1f))
-                }
-            }
-        }
-
-        // ITEM 11: PC Sound on Phone (WASAPI Loopback + Auto Mute PC + Bluetooth routing)
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (state.audioStreaming)
-                    MaterialTheme.colorScheme.primaryContainer
-                else
-                    MaterialTheme.colorScheme.surface
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (bn) "ফোনে PC-এর সাউন্ড" else "PC Sound on Phone",
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (bn) {
-                                "ফোন স্পিকার বা ব্লুটুথে সরাসরি ল্যাপটপের অডিও শুনুন (ড্রাইভার লাগে না)।"
-                            } else {
-                                "Live Windows WASAPI loopback audio to phone speaker or Bluetooth."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Switch(checked = state.audioStreaming, onCheckedChange = onToggleAudio)
-                }
-
-                // Auto-mute laptop speaker toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bn) "ল্যাপটপের স্পিকার বন্ধ রাখুন (Mute PC)" else "Mute laptop speakers while streaming",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(checked = state.mutePcWhileStreaming, onCheckedChange = onMutePcChange)
-                }
-
-                if (state.bluetoothAudioActive) {
-                    Text(
-                        text = if (bn) "ব্লুটুথ হেডফোন/স্পিকার যুক্ত — সাউন্ড সরাসরি সেখানে যাচ্ছে" else "Bluetooth audio connected — routing automatically",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF0EA5E9),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                if (state.audioError.isNotBlank()) {
-                    Text(
-                        text = state.audioError,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
-
-        // ITEM 12: Live Remote Desktop Viewer & Fullscreen Landscape Mode
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bn) "রিমোট ডেস্কটপ" else "Remote Desktop",
-                        fontWeight = FontWeight.Bold
-                    )
-                    Button(onClick = { onToggleScreen(!state.screenStreaming) }) {
-                        Text(
-                            if (state.screenStreaming) (if (bn) "বন্ধ করুন" else "Stop")
-                            else (if (bn) "চালু করুন" else "Start")
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = { onEnterFullscreen("screen") },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (bn) "ফুলস্ক্রিন রিমোট খুলুন (আড়াআড়ি)" else "Open Fullscreen Remote (Landscape)")
-                }
-
-                if (state.screenStreaming) {
-                    val bmp = remember(state.screenFrameBytes) {
-                        state.screenFrameBytes?.let { bytes ->
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black)
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = { offset ->
-                                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
-                                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
-                                        client.sendScreenTouch(nx, ny, "click")
-                                    },
-                                    onLongPress = { offset ->
-                                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
-                                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
-                                        client.sendScreenTouch(nx, ny, "right")
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "PC Screen",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = if (bn) "স্ক্রিন লোড হচ্ছে…" else "Waiting for PC frame…",
-                                color = Color.LightGray,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (bn) "ট্যাপ = লেফট ক্লিক · চেপে ধরুন = রাইট ক্লিক" else "Tap = Left click · Long press = Right click",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // ITEM 14: Game Controller (Compact + Fullscreen Landscape Console Controller)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (bn) "গেম কন্ট্রোলার" else "Game Controller",
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (bn) "জাইরো" else "Gyro", style = MaterialTheme.typography.labelSmall)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Switch(checked = gyroSteering, onCheckedChange = { gyroSteering = it })
-                    }
-                }
-
-                Button(
-                    onClick = { onEnterFullscreen("gamepad") },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (bn) "ফুলস্ক্রিন কন্ট্রোলার খুলুন (আড়াআড়ি)" else "Open Fullscreen Controller (Landscape)")
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PadKeyButton("▲") { client.sendGamepadState(up = true); vibrateShort(context) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            PadKeyButton("◀") { client.sendGamepadState(left = true); vibrateShort(context) }
-                            PadKeyButton("▼") { client.sendGamepadState(down = true); vibrateShort(context) }
-                            PadKeyButton("▶") { client.sendGamepadState(right = true); vibrateShort(context) }
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PadKeyButton("Y") { client.sendGamepadState(y = true); vibrateShort(context) }
-                            PadKeyButton("X") { client.sendGamepadState(x = true); vibrateShort(context) }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PadKeyButton("A") { client.sendGamepadState(a = true); vibrateShort(context) }
-                            PadKeyButton("B") { client.sendGamepadState(b = true); vibrateShort(context) }
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { client.sendGamepadState(select = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) {
-                        Text("Tab")
-                    }
-                    OutlinedButton(onClick = { client.sendGamepadState(l1 = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) {
-                        Text("Shift")
-                    }
-                    OutlinedButton(onClick = { client.sendGamepadState(start = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) {
-                        Text("Enter")
-                    }
-                    OutlinedButton(onClick = { client.sendGamepadState() }, modifier = Modifier.weight(1f)) {
-                        Text(if (bn) "রিলিজ" else "Reset")
-                    }
-                }
-            }
-        }
-
-        // Pointer note: Graphics Tablet moved to Mouse tab for larger drawing area
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (bn) "গ্রাফিক্স ট্যাবলেট এখন বড় সাইজে ‘মাউস’ ট্যাবে!" else "Graphics Tablet moved to the ‘Mouse’ tab",
-                    fontWeight = FontWeight.SemiBold
+        if (selectedTool == null) {
+            // COMPACT 3x2 APP-ICON GRID (tap any icon to open that tool)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolGridTile(
+                    title = if (bn) "PC সাউন্ড" else "PC Sound",
+                    subtitle = if (state.audioStreaming) (if (bn) "চালু" else "On") else (if (bn) "স্পিকার/BT" else "Speaker"),
+                    icon = Icons.Default.Headphones,
+                    accent = Color(0xFF0EA5E9),
+                    active = state.audioStreaming,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("audio") }
                 )
+                ToolGridTile(
+                    title = if (bn) "ক্যামেরা ও মাইক" else "Cam & Mic",
+                    subtitle = if (cameraRunning) (if (bn) "লাইভ" else "Live") else (if (bn) "নিজস্ব ক্যামেরা" else "Live Cam"),
+                    icon = Icons.Default.Videocam,
+                    accent = Color(0xFF10B981),
+                    active = cameraRunning,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("camera") }
+                )
+                ToolGridTile(
+                    title = if (bn) "শুধু মাইক" else "Mic Only",
+                    subtitle = if (micRunning && !cameraRunning) (if (bn) "লাইভ" else "Live") else "BT / Mic",
+                    icon = Icons.Default.Mic,
+                    accent = Color(0xFF8B5CF6),
+                    active = micRunning && !cameraRunning,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("mic") }
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolGridTile(
+                    title = if (bn) "স্ক্রিন" else "Screen",
+                    subtitle = if (state.screenStreaming) (if (bn) "লাইভ" else "Live") else (if (bn) "রিমোট" else "Remote"),
+                    icon = Icons.Default.DesktopWindows,
+                    accent = Color(0xFF3B82F6),
+                    active = state.screenStreaming,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("screen") }
+                )
+                ToolGridTile(
+                    title = if (bn) "গেমপ্যাড" else "Gamepad",
+                    subtitle = if (bn) "কন্ট্রোলার" else "Console",
+                    icon = Icons.Default.SportsEsports,
+                    accent = Color(0xFFF59E0B),
+                    active = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("gamepad") }
+                )
+                ToolGridTile(
+                    title = if (bn) "PC তথ্য" else "PC Stats",
+                    subtitle = "CPU ${state.pcCpuPercent.toInt()}%",
+                    icon = Icons.Default.Memory,
+                    accent = Color(0xFFEC4899),
+                    active = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTool("stats") }
+                )
+            }
+        } else {
+            // Back bar inside the chosen tool
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(onClick = { onSelectTool(null) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
                 Text(
-                    text = if (bn) {
-                        "নিচের ‘মাউস’ ট্যাবে গিয়ে উপরের ‘গ্রাফিক্স ট্যাব’ সুইচে চাপ দিলেই বড় ক্যানভাসে আঁকতে পারবেন। আর মূল ফিচারগুলো ব্যবহার করতে আলাদা কোনো ড্রাইভার ইনস্টল করতে হয় না।"
-                    } else {
-                        "Open the ‘Mouse’ tab and switch to ‘Graphics Tablet’ for the large drawing canvas. Core features work without installing any extra Windows drivers."
+                    text = when (selectedTool) {
+                        "audio" -> if (bn) "ফোনে PC-এর সাউন্ড" else "PC Sound on Phone"
+                        "camera" -> if (bn) "নিজস্ব ক্যামেরা ও মাইক" else "Phone Camera & Mic"
+                        "mic" -> if (bn) "শুধু মাইক্রোফোন" else "Microphone Stream"
+                        "screen" -> if (bn) "রিমোট ডেস্কটপ" else "Remote Desktop"
+                        "gamepad" -> if (bn) "গেম কন্ট্রোলার" else "Game Controller"
+                        else -> if (bn) "লাইভ PC তথ্য" else "Live PC Stats"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
+            }
+
+            when (selectedTool) {
+                "audio" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (state.audioStreaming)
+                                MaterialTheme.colorScheme.primaryContainer
+                            else
+                                MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (bn) "লাইভ PC অডিও স্ট্রিম" else "Live PC Audio Stream",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (bn) {
+                                            "ফোন স্পিকার বা ব্লুটুথে সরাসরি ল্যাপটপের অডিও শুনুন।"
+                                        } else {
+                                            "Stream Windows audio live to your phone speaker or Bluetooth headset."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Switch(checked = state.audioStreaming, onCheckedChange = onToggleAudio)
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (bn) "ল্যাপটপের স্পিকার বন্ধ রাখুন (Mute PC)" else "Mute laptop speakers (Mute PC)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = if (bn) "সাউন্ড না এলে এটি বন্ধ রেখে চেষ্টা করুন।" else "Turn off if Realtek driver silences loopback.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(checked = state.mutePcWhileStreaming, onCheckedChange = onMutePcChange)
+                            }
+
+                            if (state.bluetoothAudioActive) {
+                                Text(
+                                    text = if (bn) "ব্লুটুথ হেডফোন যুক্ত — সাউন্ড সরাসরি সেখানে যাচ্ছে" else "Bluetooth audio connected — routing automatically",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF0EA5E9),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            if (state.audioStreaming) {
+                                Text(
+                                    text = if (bn) "লাইভ অডিও প্যাক: $audioPacketCount" else "Live audio packets: $audioPacketCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (audioPacketCount > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            if (state.audioError.isNotBlank()) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = state.audioError,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "camera" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (bn) {
+                                    "Zoom / Google Meet / OBS ক্লাসের জন্য আপনার ফোনের ক্যামেরা ও মাইক্রোফোন (বা ব্লুটুথ মাইক) ওয়াই-ফাইয়ে ল্যাপটপে ব্যবহার করুন।"
+                                } else {
+                                    "Use your phone camera & mic (or Bluetooth headset mic) wirelessly in OBS Studio, VLC, Browser, Zoom, or Google Meet."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (cameraRunning) {
+                                            camMicStreamer.stopAll()
+                                            cameraRunning = false
+                                            micRunning = false
+                                        } else {
+                                            onRequestMediaPermissions {
+                                                val ok = camMicStreamer.startCamera(front = frontCamera, withMic = true)
+                                                cameraRunning = ok
+                                                micRunning = camMicStreamer.isMicRunning
+                                                camMicError = camMicStreamer.lastError
+                                                if (ok) {
+                                                    client.sendNote("[Phone Camera & Mic Live]\nVideo: ${camMicStreamer.videoUrl}\nAudio: ${camMicStreamer.audioUrl}")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (cameraRunning) (if (bn) "বন্ধ করুন" else "Stop") else (if (bn) "ক্যামেরা ও মাইক চালু" else "Start Cam & Mic"))
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        frontCamera = !frontCamera
+                                        if (cameraRunning) {
+                                            val ok = camMicStreamer.startCamera(front = frontCamera, withMic = true)
+                                            cameraRunning = ok
+                                            micRunning = camMicStreamer.isMicRunning
+                                            camMicError = camMicStreamer.lastError
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Cameraswitch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (frontCamera) (if (bn) "সামনে" else "Front") else (if (bn) "পেছনে" else "Back"))
+                                }
+                            }
+
+                            if (cameraRunning) {
+                                StreamUrlBox(
+                                    label = if (bn) "ভিডিও লিংক (Browser / OBS Virtual Cam):" else "Video URL (Browser / OBS Virtual Cam):",
+                                    url = camMicStreamer.videoUrl,
+                                    onCopy = { copyUrl("Video URL", camMicStreamer.videoUrl) }
+                                )
+                                StreamUrlBox(
+                                    label = if (bn) "মাইক অডিও লিংক (VLC / OBS / VB-Cable):" else "Audio URL (VLC / OBS / VB-Cable):",
+                                    url = camMicStreamer.audioUrl,
+                                    onCopy = { copyUrl("Audio URL", camMicStreamer.audioUrl) }
+                                )
+                                Text(
+                                    text = if (bn) {
+                                        "টিপস: ল্যাপটপের নোট বক্সে লিংক দুটি চলে গেছে! OBS-এ Browser/Media Source হিসেবে বসিয়ে Virtual Camera চালু করলেই Zoom/Meet-এ দেখাবে।"
+                                    } else {
+                                        "Tip: Both URLs were sent to your PC Notes. Add the video URL as a Browser/Media Source in OBS and click Start Virtual Camera for Zoom/Meet."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF10B981)
+                                )
+                            }
+
+                            if (camMicError.isNotBlank()) {
+                                Text(camMicError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+
+                "mic" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (bn) {
+                                    "ব্লুটুথ হেডসেট যুক্ত থাকলে তার মাইক, নাহলে ফোনের নিজস্ব মাইক্রোফোন সরাসরি ল্যাপটপে স্ট্রিম হবে।"
+                                } else {
+                                    "Automatically routes Bluetooth headset mic when connected, otherwise uses the phone microphone."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    if (micRunning) {
+                                        camMicStreamer.stopMicOnly()
+                                        micRunning = false
+                                    } else {
+                                        onRequestMediaPermissions {
+                                            val ok = camMicStreamer.startMicOnly()
+                                            micRunning = ok
+                                            camMicError = camMicStreamer.lastError
+                                            if (ok) {
+                                                client.sendNote("[Phone Mic Live]\nAudio: ${camMicStreamer.audioUrl}")
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (micRunning) (if (bn) "মাইক বন্ধ করুন" else "Stop Mic") else (if (bn) "মাইক চালু করুন" else "Start Mic"))
+                            }
+
+                            if (micRunning) {
+                                StreamUrlBox(
+                                    label = if (bn) "মাইক অডিও লিংক:" else "Microphone Stream URL:",
+                                    url = camMicStreamer.audioUrl,
+                                    onCopy = { copyUrl("Mic URL", camMicStreamer.audioUrl) }
+                                )
+                            }
+                            if (camMicError.isNotBlank()) {
+                                Text(camMicError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+
+                "screen" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (bn) "স্ক্রিন শেয়ার" else "Screen Stream",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Button(onClick = { onToggleScreen(!state.screenStreaming) }) {
+                                    Text(
+                                        if (state.screenStreaming) (if (bn) "বন্ধ করুন" else "Stop")
+                                        else (if (bn) "চালু করুন" else "Start")
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { onEnterFullscreen("screen") },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (bn) "ফুলস্ক্রিন রিমোট খুলুন (আড়াআড়ি)" else "Open Fullscreen Remote (Landscape)")
+                            }
+
+                            if (state.screenStreaming) {
+                                val bmp = remember(state.screenFrameBytes) {
+                                    state.screenFrameBytes?.let { bytes ->
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.Black)
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onTap = { offset ->
+                                                    val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                                                    val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                                                    client.sendScreenTouch(nx, ny, "click")
+                                                },
+                                                onLongPress = { offset ->
+                                                    val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                                                    val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                                                    client.sendScreenTouch(nx, ny, "right")
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = "PC Screen",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = if (bn) "স্ক্রিন লোড হচ্ছে…" else "Waiting for PC frame…",
+                                            color = Color.LightGray,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (bn) "ট্যাপ = লেফট ক্লিক · চেপে ধরুন = রাইট ক্লিক" else "Tap = Left click · Long press = Right click",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                "gamepad" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (bn) "গেম কন্ট্রোলার" else "Game Controller",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (bn) "জাইরো" else "Gyro", style = MaterialTheme.typography.labelSmall)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Switch(checked = gyroSteering, onCheckedChange = { gyroSteering = it })
+                                }
+                            }
+
+                            Button(
+                                onClick = { onEnterFullscreen("gamepad") },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (bn) "ফুলস্ক্রিন কন্ট্রোলার খুলুন (আড়াআড়ি)" else "Open Fullscreen Controller (Landscape)")
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    PadKeyButton("▲") { client.sendGamepadState(up = true); vibrateShort(context) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        PadKeyButton("◀") { client.sendGamepadState(left = true); vibrateShort(context) }
+                                        PadKeyButton("▼") { client.sendGamepadState(down = true); vibrateShort(context) }
+                                        PadKeyButton("▶") { client.sendGamepadState(right = true); vibrateShort(context) }
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PadKeyButton("Y") { client.sendGamepadState(y = true); vibrateShort(context) }
+                                        PadKeyButton("X") { client.sendGamepadState(x = true); vibrateShort(context) }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PadKeyButton("A") { client.sendGamepadState(a = true); vibrateShort(context) }
+                                        PadKeyButton("B") { client.sendGamepadState(b = true); vibrateShort(context) }
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = { client.sendGamepadState(select = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Tab") }
+                                OutlinedButton(onClick = { client.sendGamepadState(l1 = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Shift") }
+                                OutlinedButton(onClick = { client.sendGamepadState(start = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Enter") }
+                                OutlinedButton(onClick = { client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text(if (bn) "রিলিজ" else "Reset") }
+                            }
+                        }
+                    }
+                }
+
+                "stats" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (bn) "সিস্টেম পারফরম্যান্স" else "System Performance",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                OutlinedButton(onClick = onRefreshStats) {
+                                    Text(if (bn) "রিফ্রেশ" else "Refresh")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StatMiniBox("CPU", "${state.pcCpuPercent.toInt()}%", Modifier.weight(1f))
+                                StatMiniBox("RAM", "${String.format("%.1f", state.pcRamUsedGb)}/${String.format("%.0f", state.pcRamTotalGb)}G", Modifier.weight(1f))
+                                StatMiniBox("Disk Free", "${state.pcDiskFreeGb.toInt()}G", Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun ToolGridTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (active) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
+        ),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .aspectRatio(0.95f)
+            .border(
+                width = if (active) 2.dp else 1.dp,
+                color = if (active) accent else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accent,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(7.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamUrlBox(label: String, url: String, onCopy: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = url,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 

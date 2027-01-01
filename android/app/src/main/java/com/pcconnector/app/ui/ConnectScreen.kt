@@ -1,8 +1,15 @@
 package com.pcconnector.app.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,8 +27,10 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,11 +42,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -44,28 +57,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pcconnector.app.R
+import com.pcconnector.app.core.ConnectorClient
+import com.pcconnector.app.core.DiscoveredPc
+import com.pcconnector.app.core.TrustedPc
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConnectScreen(
     state: MainUiState,
+    client: ConnectorClient,
     onScan: () -> Unit,
     onScanQr: () -> Unit,
     onManualIpChange: (String) -> Unit,
     onConnectManual: (String) -> Unit,
-    onConnectDiscovered: (com.pcconnector.app.core.DiscoveredPc) -> Unit,
-    onConnectTrusted: (com.pcconnector.app.core.TrustedPc) -> Unit,
+    onConnectDiscovered: (DiscoveredPc) -> Unit,
+    onConnectTrusted: (TrustedPc) -> Unit,
     onSubmitPairing: (pin: String, password: String, qrJson: String) -> Unit,
+    onAddCustomShortcut: (String, List<String>) -> Unit,
+    onRemoveCustomShortcut: (Int) -> Unit,
+    onPowerConfirmed: (String) -> Unit,
     onDisconnect: () -> Unit
 ) {
+    val bn = state.language == "bn"
+    val isConnected = state.phase == ConnectionPhase.AUTHENTICATED
+    val scrollState = rememberScrollState()
+
+    // Deduplicate PCs so the active or paired PC never repeats across multiple cards
+    val visibleDiscovered = remember(state.discoveredPcs, state.trustedPcs, state.activePcId, state.activeIp, isConnected) {
+        state.discoveredPcs.filter { pc ->
+            val matchesActive = isConnected && (pc.pcId == state.activePcId || pc.ip == state.activeIp)
+            val alreadyInTrusted = state.trustedPcs.any { it.pcId == pc.pcId }
+            !matchesActive && !alreadyInTrusted
+        }
+    }
+    val visibleTrusted = remember(state.trustedPcs, state.activePcId, state.activeIp, isConnected) {
+        state.trustedPcs.filter { pc ->
+            !(isConnected && (pc.pcId == state.activePcId || pc.lastIp == state.activeIp))
+        }
+    }
+
+    var newLabel by remember { mutableStateOf("") }
+    var newKeyInput by remember { mutableStateOf("") }
+    var pendingPowerAction by remember { mutableStateOf<String?>(null) }
+    val selectedModifiers = remember { mutableStateListOf<String>() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Brand & connection summary
+        // Brand & single connection summary card
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -90,20 +135,23 @@ fun ConnectScreen(
                         text = when (state.phase) {
                             ConnectionPhase.AUTHENTICATED -> "${stringResource(R.string.status_connected)}: ${state.activePcName}"
                             ConnectionPhase.WAITING_ACCEPT -> stringResource(R.string.waiting_accept)
-                            ConnectionPhase.CONNECTING -> "Connecting…"
+                            ConnectionPhase.CONNECTING -> if (bn) "কানেক্ট হচ্ছে…" else "Connecting…"
                             else -> stringResource(R.string.status_disconnected)
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (state.phase == ConnectionPhase.AUTHENTICATED)
-                            MaterialTheme.colorScheme.secondary
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isConnected) Color(0xFF22C55E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isConnected) FontWeight.SemiBold else FontWeight.Normal
                     )
+                    if (isConnected && state.activeIp.isNotBlank()) {
+                        Text(
+                            text = state.activeIp,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                if (state.phase == ConnectionPhase.AUTHENTICATED ||
-                    state.phase == ConnectionPhase.WAITING_ACCEPT ||
-                    state.phase == ConnectionPhase.CONNECTING
-                ) {
+                if (isConnected || state.phase == ConnectionPhase.WAITING_ACCEPT || state.phase == ConnectionPhase.CONNECTING) {
                     OutlinedButton(onClick = onDisconnect) {
                         Text(
                             if (state.phase == ConnectionPhase.CONNECTING) stringResource(R.string.cancel)
@@ -148,8 +196,8 @@ fun ConnectScreen(
             }
         }
 
-        // Big one-tap QR Scanner button for effortless pairing
-        if (state.phase != ConnectionPhase.AUTHENTICATED) {
+        // Connection controls (only prominently shown when NOT connected to reduce clutter)
+        if (!isConnected) {
             Button(
                 onClick = onScanQr,
                 modifier = Modifier
@@ -158,172 +206,473 @@ fun ConnectScreen(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (state.language == "bn") "QR কোড স্ক্যান করে কানেক্ট করুন" else "Scan QR Code to Connect")
+                Text(if (bn) "QR কোড স্ক্যান করে কানেক্ট করুন" else "Scan QR Code to Connect")
             }
-        }
 
-        // Auto-Discovery section
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.discovered_pcs),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            OutlinedButton(onClick = onScan, enabled = !state.isScanning) {
-                if (state.isScanning) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.scanning))
-                } else {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.scan_pcs))
+            // Saved / Trusted PCs (one clean Connect button each)
+            if (visibleTrusted.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.trusted_pcs_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                visibleTrusted.forEach { pc ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pc.pcName, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = pc.lastIp,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(onClick = { onConnectTrusted(pc) }) {
+                                Text(stringResource(R.string.connect))
+                            }
+                        }
+                    }
                 }
             }
-        }
 
-        if (state.discoveredPcs.isEmpty()) {
+            // Auto-Discovery for NEW PCs
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (bn) "নতুন কম্পিউটার খুঁজুন" else "Discover New PCs",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedButton(onClick = onScan, enabled = !state.isScanning) {
+                    if (state.isScanning) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.scanning))
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.scan_pcs))
+                    }
+                }
+            }
+
+            if (visibleDiscovered.isEmpty() && visibleTrusted.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.no_pcs_found),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                visibleDiscovered.forEach { pc ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Computer,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pc.pcName, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = pc.ip,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(onClick = { onConnectDiscovered(pc) }) {
+                                Text(stringResource(R.string.connect))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // USB Tethering section
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = stringResource(R.string.no_pcs_found),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Usb,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (bn) "USB ক্যাবল দিয়ে কানেক্ট (USB Tethering)" else "USB Cable Connection (USB Tethering)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (bn) {
+                                "১. ফোন আর ল্যাপটপ USB ডাটা ক্যাবল দিয়ে লাগান।\n" +
+                                    "২. ফোনের Settings → Hotspot & tethering → USB tethering চালু করুন।\n" +
+                                    "৩. এরপর উপরের ‘স্ক্যান’ বাটনে চাপ দিন — সবচেয়ে দ্রুত ও ল্যাগ-মুক্ত কানেকশন পাবেন!"
+                            } else {
+                                "1. Plug your phone into the PC using a USB data cable.\n" +
+                                    "2. Enable Settings → Hotspot & tethering → USB tethering.\n" +
+                                    "3. Tap Scan above for the fastest, lag-free connection!"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Manual IP section
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.manual_ip_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = state.manualIp,
+                        onValueChange = onManualIpChange,
+                        placeholder = { Text(stringResource(R.string.manual_ip_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onConnectManual(state.manualIp) },
+                        enabled = state.manualIp.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.connect))
+                    }
+                }
             }
         } else {
-            state.discoveredPcs.forEach { pc ->
-                val isPaired = state.trustedPcs.any { it.pcId == pc.pcId }
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            // CONNECTED: Quick Media, Volume, App Launcher, Browser Switcher, Slides & Custom Shortcuts
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (bn) "মিডিয়া ও ভলিউম" else "Media & Volume",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { client.sendMediaAction("prev") }, modifier = Modifier.weight(1f)) { Text("⏮") }
+                        Button(onClick = { client.sendMediaAction("play_pause") }, modifier = Modifier.weight(1f)) { Text("⏯") }
+                        OutlinedButton(onClick = { client.sendMediaAction("next") }, modifier = Modifier.weight(1f)) { Text("⏭") }
+                        OutlinedButton(onClick = { client.sendMediaAction("mute") }, modifier = Modifier.weight(1f)) { Text("🔇") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { client.sendVolumeDelta(-2) },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Vol-", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { client.sendVolumeDelta(2) },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Vol+", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { client.sendMediaAction("seek_back") },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⏪") }
+                        OutlinedButton(
+                            onClick = { client.sendMediaAction("seek_forward") },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⏩") }
+                        OutlinedButton(
+                            onClick = { client.sendMediaAction("fullscreen") },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("⛶") }
+                    }
+
+                    Text(
+                        text = if (bn) "অ্যাপ লঞ্চার" else "Quick App Launcher",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Computer,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(pc.pcName, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = "${pc.ip} · ${if (isPaired) stringResource(R.string.paired_badge) else "New"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (pc.fingerprint.isNotBlank()) {
+                        listOf(
+                            "youtube" to "YouTube",
+                            "netflix" to "Netflix",
+                            "vlc" to "VLC",
+                            "spotify" to "Spotify",
+                            "explorer" to "Files",
+                            "notepad" to "Notepad",
+                            "calc" to "Calc"
+                        ).forEach { (id, label) ->
+                            OutlinedButton(
+                                onClick = { client.launchApp(id) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text(label, fontSize = 12.sp) }
+                        }
+                    }
+
+                    Text(
+                        text = if (bn) "ব্রাউজার ও অ্যাপ সুইচার" else "Browser & App Switcher",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(onClick = { client.appSwitch("alt_tab") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Alt+Tab", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("task_view") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Windows", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("show_desktop") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Desktop", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("prev_tab") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Prev Tab", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("next_tab") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Next Tab", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("new_tab") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("New Tab", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("close_tab") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Close Tab", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("back") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Back", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { client.appSwitch("refresh") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Refresh", fontSize = 12.sp) }
+                    }
+
+                    Text(
+                        text = if (bn) "প্রেজেন্টেশন স্লাইড" else "Presentation Slides",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { client.sendSlideAction("prev") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text(if (bn) "আগে" else "Prev", fontSize = 12.sp)
+                        }
+                        Button(onClick = { client.sendSlideAction("next") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text(if (bn) "পরবর্তী" else "Next", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { client.sendSlideAction("start") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text("Start", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { client.sendSlideAction("end") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text("End", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Custom Shortcut Builder with 1-tap CTRL / WIN / ALT / SHIFT modifier chips
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (bn) "কাস্টম শর্টকাট" else "Custom Shortcuts",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (state.customShortcuts.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            state.customShortcuts.forEachIndexed { idx, (label, keys) ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(
+                                        onClick = { client.sendKeyCombo(keys) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("$label (${keys.joinToString("+")})", fontSize = 12.sp)
+                                    }
+                                    TextButton(
+                                        onClick = { onRemoveCustomShortcut(idx) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("✕", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (bn) "১-ট্যাপে বাটন বেছে নিন:" else "Tap modifiers to combine:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("CTRL", "WIN", "ALT", "SHIFT").forEach { mod ->
+                            val selected = selectedModifiers.contains(mod)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 1f else 0.35f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        if (selected) selectedModifiers.remove(mod)
+                                        else selectedModifiers.add(mod)
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = pc.fingerprint.take(23) + "…",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = mod,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
-                        Button(onClick = { onConnectDiscovered(pc) }) {
-                            Text(stringResource(R.string.connect))
-                        }
                     }
-                }
-            }
-        }
-
-        // Manual IP section
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.manual_ip_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                OutlinedTextField(
-                    value = state.manualIp,
-                    onValueChange = onManualIpChange,
-                    placeholder = { Text(stringResource(R.string.manual_ip_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { onConnectManual(state.manualIp) },
-                    enabled = state.manualIp.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.connect))
-                }
-            }
-        }
-
-        // Trusted PCs quick reconnect
-        if (state.trustedPcs.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.trusted_pcs_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            state.trustedPcs.forEach { pc ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = newLabel,
+                            onValueChange = { newLabel = it },
+                            placeholder = { Text(if (bn) "নাম (Save)" else "Label") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = newKeyInput,
+                            onValueChange = { newKeyInput = it.uppercase() },
+                            placeholder = { Text(if (bn) "কী (S / D / TAB)" else "Key (S/D)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        enabled = newLabel.isNotBlank() && (selectedModifiers.isNotEmpty() || newKeyInput.isNotBlank()),
+                        onClick = {
+                            val extra = newKeyInput.split("+").map { it.trim().uppercase() }.filter { it.isNotEmpty() }
+                            val combined = (selectedModifiers.toList() + extra).distinct()
+                            if (combined.isNotEmpty()) {
+                                onAddCustomShortcut(newLabel.trim(), combined)
+                                newLabel = ""
+                                newKeyInput = ""
+                                selectedModifiers.clear()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(pc.pcName, fontWeight = FontWeight.Medium)
-                            Text(
-                                text = pc.lastIp,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(onClick = { onConnectTrusted(pc) }) {
-                            Text(stringResource(R.string.connect))
-                        }
+                        val preview = (selectedModifiers.toList() + newKeyInput.trim().uppercase().takeIf { it.isNotBlank() }.let { listOfNotNull(it) }).joinToString("+")
+                        Text(
+                            if (preview.isNotBlank()) (if (bn) "যোগ করুন ($preview)" else "Add ($preview)")
+                            else (if (bn) "শর্টকাট যোগ করুন" else "Add Shortcut")
+                        )
+                    }
+                }
+            }
+
+            // Remote Power Controls (below all Connect & Remote options, with mandatory confirmation)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (bn) "রিমোট পাওয়ার কন্ট্রোল" else "Remote Power Controls",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { pendingPowerAction = "sleep" },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (bn) "স্লিপ" else "Sleep", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { pendingPowerAction = "logoff" },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (bn) "লক/লগঅফ" else "Lock", fontSize = 12.sp) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { pendingPowerAction = "restart" },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (bn) "রিস্টার্ট" else "Restart", fontSize = 12.sp) }
+                        Button(
+                            onClick = { pendingPowerAction = "shutdown" },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (bn) "শাটডাউন" else "Shutdown", fontSize = 12.sp) }
                     }
                 }
             }
         }
 
-        // Network tips
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.network_tips_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = stringResource(R.string.network_tips_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        // Network tips (compact)
+        if (!isConnected) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.network_tips_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.network_tips_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    // Pairing Modal (6-digit PIN, password, or QR JSON)
+    // Pairing Modal
     if (state.phase == ConnectionPhase.NEEDS_PAIRING) {
         var pin by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
@@ -384,6 +733,34 @@ fun ConnectScreen(
             },
             dismissButton = {
                 TextButton(onClick = onDisconnect) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    pendingPowerAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingPowerAction = null },
+            title = { Text(if (bn) "নিশ্চিত করুন" else "Confirm Power Action") },
+            text = {
+                Text(
+                    if (bn) "আপনি কি সত্যিই ল্যাপটপ '$action' করতে চান?"
+                    else "Are you sure you want to '$action' your laptop?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onPowerConfirmed(action)
+                        pendingPowerAction = null
+                    }
+                ) {
+                    Text(if (bn) "হ্যাঁ, নিশ্চিত" else "Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPowerAction = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }

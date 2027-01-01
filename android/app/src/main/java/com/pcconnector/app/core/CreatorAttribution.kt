@@ -1,7 +1,12 @@
 package com.pcconnector.app.core
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Base64
+import android.widget.Toast
 import com.pcconnector.app.R
 import java.security.MessageDigest
 
@@ -17,6 +22,45 @@ object CreatorAttribution {
 
     const val FACEBOOK_PROFILE_URL = "https://www.facebook.com/share/1AKvbgzx3H/"
     const val FACEBOOK_PAGE_URL = "https://www.facebook.com/share/1KgcxK3xbc/"
+
+    fun openExternalUrl(context: Context, url: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        val uri = Uri.parse(cleanUrl)
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(viewIntent)
+            return
+        } catch (_: Exception) {
+            // Try plain VIEW without BROWSABLE category or with chooser
+        }
+        try {
+            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(fallback, "Open link").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            return
+        } catch (_: Exception) {
+            // Final fallback: copy link to clipboard and inform user
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("PC Connector Link", cleanUrl))
+            }
+            runCatching {
+                Toast.makeText(
+                    context,
+                    "লিংকটি কপি হয়েছে — ব্রাউজারে পেস্ট করে খুলুন",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     fun messengerHelpText(bn: Boolean): String =
         if (bn) "যদি কোনো সমস্যা হয়, মেসেঞ্জারে জানান!"

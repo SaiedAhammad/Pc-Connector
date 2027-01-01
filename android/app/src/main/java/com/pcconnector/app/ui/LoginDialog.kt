@@ -2,8 +2,6 @@ package com.pcconnector.app.ui
 
 import android.accounts.AccountManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -178,9 +176,7 @@ fun AccountLoginDialog(
                         val encodedName = URLEncoder.encode(trimmedName, "UTF-8")
                         val encodedDevice = URLEncoder.encode(deviceLabel, "UTF-8")
                         val url = "$VERIFY_PORTAL_URL/?verify=1&email=$encodedEmail&name=$encodedName&device=$encodedDevice&platform=android"
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        }
+                        com.pcconnector.app.core.CreatorAttribution.openExternalUrl(context, url)
                         onConfirm(trimmedEmail, trimmedName, true)
                     },
                     modifier = Modifier.fillMaxWidth()

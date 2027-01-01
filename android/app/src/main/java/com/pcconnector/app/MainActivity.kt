@@ -17,12 +17,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
@@ -30,11 +27,9 @@ import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -47,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -55,6 +49,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.pcconnector.app.core.PhoneCameraMicStreamer
 import com.pcconnector.app.ui.AccountLoginDialog
 import com.pcconnector.app.ui.AppGuides
 import com.pcconnector.app.ui.ConnectScreen
@@ -65,7 +60,6 @@ import com.pcconnector.app.ui.FullscreenRemoteOverlay
 import com.pcconnector.app.ui.InputScreen
 import com.pcconnector.app.ui.MainViewModel
 import com.pcconnector.app.ui.MoreScreen
-import com.pcconnector.app.ui.RemoteScreen
 import com.pcconnector.app.ui.SectionGuideDialog
 import com.pcconnector.app.ui.TabInfoBar
 import com.pcconnector.app.ui.ToolsScreen
@@ -75,6 +69,8 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private lateinit var camMicStreamer: PhoneCameraMicStreamer
+    private var pendingMediaPermissionAction: (() -> Unit)? = null
 
     // Launched directly on MainActivity so localized Context never breaks ActivityResultRegistry!
     private val filePickerLauncher = registerForActivityResult(
@@ -90,8 +86,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val allOk = grants.values.all { it }
+        if (allOk) {
+            pendingMediaPermissionAction?.invoke()
+        }
+        pendingMediaPermissionAction = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        camMicStreamer = PhoneCameraMicStreamer(applicationContext)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -102,7 +109,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.state.collectAsState()
-            var showToolsSubTab by remember { mutableStateOf(false) }
+            var selectedTool by remember { mutableStateOf<String?>(null) }
             var showWelcomeGuide by remember { mutableStateOf(!viewModel.store.hasSeenWelcomeGuide) }
             var activeGuideKey by remember { mutableStateOf<String?>(null) }
             var showLoginDialog by remember { mutableStateOf(false) }
@@ -134,7 +141,7 @@ class MainActivity : ComponentActivity() {
                 0 -> "connect"
                 1 -> "input"
                 2 -> "files"
-                3 -> if (showToolsSubTab) "tools" else "remote"
+                3 -> "tools"
                 else -> "settings"
             }
 
@@ -157,8 +164,33 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = state.fullscreenMode.isNotEmpty()) {
-                viewModel.setFullscreenMode("")
+            // Hierarchical Android Back button handling (never exits app abruptly!)
+            BackHandler(
+                enabled = state.fullscreenMode.isNotEmpty() ||
+                    showWelcomeGuide ||
+                    activeGuideKey != null ||
+                    showLoginDialog ||
+                    (state.activeTab == 3 && selectedTool != null) ||
+                    state.activeTab != 0
+            ) {
+                when {
+                    state.fullscreenMode.isNotEmpty() -> viewModel.setFullscreenMode("")
+                    showWelcomeGuide -> {
+                        viewModel.store.hasSeenWelcomeGuide = true
+                        showWelcomeGuide = false
+                    }
+                    activeGuideKey != null -> {
+                        val key = activeGuideKey
+                        if (key != null) viewModel.store.markTabGuideSeen(key)
+                        activeGuideKey = null
+                    }
+                    showLoginDialog -> {
+                        loginDismissedThisSession = true
+                        showLoginDialog = false
+                    }
+                    state.activeTab == 3 && selectedTool != null -> selectedTool = null
+                    state.activeTab != 0 -> viewModel.selectTab(0)
+                }
             }
 
             // Explicitly keep ActivityResultRegistry & BackPressedDispatcher intact under localizedContext
@@ -169,235 +201,232 @@ class MainActivity : ComponentActivity() {
             ) {
                 PcConnectorTheme(themeMode = state.themeMode) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                    Scaffold(
-                        bottomBar = {
-                            if (state.fullscreenMode.isEmpty()) {
-                            NavigationBar {
-                                NavigationBarItem(
-                                    selected = state.activeTab == 0,
-                                    onClick = { viewModel.selectTab(0) },
-                                    icon = { Icon(Icons.Default.Laptop, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.tab_connect)) }
-                                )
-                                NavigationBarItem(
-                                    selected = state.activeTab == 1,
-                                    onClick = { viewModel.selectTab(1) },
-                                    icon = { Icon(Icons.Default.Mouse, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.tab_input)) }
-                                )
-                                NavigationBarItem(
-                                    selected = state.activeTab == 2,
-                                    onClick = { viewModel.selectTab(2) },
-                                    icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.tab_files)) }
-                                )
-                                NavigationBarItem(
-                                    selected = state.activeTab == 3,
-                                    onClick = { viewModel.selectTab(3) },
-                                    icon = { Icon(Icons.Default.Tv, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.tab_remote)) }
-                                )
-                                NavigationBarItem(
-                                    selected = state.activeTab == 4,
-                                    onClick = { viewModel.selectTab(4) },
-                                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.tab_more)) }
-                                )
-                            }
-                            }
-                        }
-                    ) { innerPadding ->
-                        val bn = state.language == "bn"
-                        val currentBarTitle = when (currentGuideKey) {
-                            "connect" -> if (bn) "কানেক্ট" else "Connect"
-                            "input" -> if (bn) "মাউস ও গ্রাফিক্স ট্যাব" else "Mouse & Tablet"
-                            "files" -> if (bn) "ফাইলস ও Bubble Drop" else "Files & Bubble Drop"
-                            "remote" -> if (bn) "রিমোট ও পাওয়ার" else "Remote & Power"
-                            "tools" -> if (bn) "অডিও, স্ক্রিন ও গেম" else "Audio, Screen & Game"
-                            else -> if (bn) "সেটিংস ও নির্মাতা" else "Settings & Creator"
-                        }
-
-                        Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-                            TabInfoBar(
-                                title = currentBarTitle,
-                                bn = bn,
-                                onInfoClick = { activeGuideKey = currentGuideKey }
-                            )
-                            Box(modifier = Modifier.weight(1f)) {
-                                when (state.activeTab) {
-                                    0 -> ConnectScreen(
-                                        state = state,
-                                        onScan = { viewModel.scanNetwork(autoConnectIfTrusted = false) },
-                                        onScanQr = ::launchQrScanner,
-                                        onManualIpChange = viewModel::updateManualIp,
-                                        onConnectManual = viewModel::connectToManualIp,
-                                        onConnectDiscovered = viewModel::connectToDiscovered,
-                                        onConnectTrusted = viewModel::connectToTrusted,
-                                        onSubmitPairing = viewModel::submitPairing,
-                                        onDisconnect = viewModel::disconnect
-                                    )
-
-                                    1 -> InputScreen(
-                                        state = state,
-                                        client = viewModel.client,
-                                        onLeftHandedChange = viewModel::setLeftHandedMouse,
-                                        onSensitivityChange = viewModel::setPointerSensitivity
-                                    )
-
-                                    2 -> FilesScreen(
-                                        state = state,
-                                        onPickFiles = {
-                                            runCatching { filePickerLauncher.launch(arrayOf("*/*")) }
-                                        },
-                                        onRemoveStaged = viewModel::removeStagedFile,
-                                        onSendFileNow = { file -> viewModel.sendStagedFile(file, "manual") },
-                                        onBubblePreview = viewModel::sendBubblePreview,
-                                        onBubbleCommit = viewModel::commitBubbleDrop,
-                                        onBubbleCancel = viewModel::cancelBubbleDrop,
-                                        onSendNote = viewModel::sendNote,
-                                        onRefreshPcFiles = { viewModel.refreshPcFiles() },
-                                        onPullPcFile = viewModel::pullPcFile,
-                                        onCreateGuestLink = viewModel::createGuestLinkForPcFile,
-                                        onRevokeGuestLink = viewModel::revokeGuestLink
-                                    )
-
-                                    3 -> Column(modifier = Modifier.fillMaxSize()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            if (!showToolsSubTab) {
-                                                Button(onClick = { showToolsSubTab = false }, modifier = Modifier.weight(1f)) {
-                                                    Text(if (bn) "রিমোট ও পাওয়ার" else "Remote & Power")
+                        Scaffold(
+                            bottomBar = {
+                                if (state.fullscreenMode.isEmpty()) {
+                                    NavigationBar {
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 0,
+                                            onClick = { viewModel.selectTab(0) },
+                                            icon = { Icon(Icons.Default.Laptop, contentDescription = null) },
+                                            label = { Text(stringResource(R.string.tab_connect)) }
+                                        )
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 1,
+                                            onClick = { viewModel.selectTab(1) },
+                                            icon = { Icon(Icons.Default.Mouse, contentDescription = null) },
+                                            label = { Text(stringResource(R.string.tab_input)) }
+                                        )
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 2,
+                                            onClick = { viewModel.selectTab(2) },
+                                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                                            label = { Text(stringResource(R.string.tab_files)) }
+                                        )
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 3,
+                                            onClick = {
+                                                if (state.activeTab == 3) {
+                                                    selectedTool = null
+                                                } else {
+                                                    viewModel.selectTab(3)
                                                 }
-                                                OutlinedButton(onClick = { showToolsSubTab = true }, modifier = Modifier.weight(1f)) {
-                                                    Text(if (bn) "অডিও/স্ক্রিন/গেম" else "Audio/Screen/Game")
-                                                }
-                                            } else {
-                                                OutlinedButton(onClick = { showToolsSubTab = false }, modifier = Modifier.weight(1f)) {
-                                                    Text(if (bn) "রিমোট ও পাওয়ার" else "Remote & Power")
-                                                }
-                                                Button(onClick = { showToolsSubTab = true }, modifier = Modifier.weight(1f)) {
-                                                    Text(if (bn) "অডিও/স্ক্রিন/গেম" else "Audio/Screen/Game")
-                                                }
-                                            }
-                                        }
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (!showToolsSubTab) {
-                                                RemoteScreen(
-                                                    state = state,
-                                                    client = viewModel.client,
-                                                    onAddCustomShortcut = viewModel::addCustomShortcut,
-                                                    onRemoveCustomShortcut = viewModel::removeCustomShortcut,
-                                                    onPowerConfirmed = viewModel::sendPowerConfirmed
-                                                )
-                                            } else {
-                                                ToolsScreen(
-                                                    state = state,
-                                                    client = viewModel.client,
-                                                    onToggleAudio = viewModel::toggleAudioStream,
-                                                    onMutePcChange = viewModel::setMutePcWhileStreaming,
-                                                    onToggleScreen = viewModel::toggleScreenStream,
-                                                    onEnterFullscreen = viewModel::setFullscreenMode,
-                                                    onRefreshStats = viewModel::refreshSysStats
-                                                )
-                                            }
-                                        }
+                                            },
+                                            icon = { Icon(Icons.Default.Tv, contentDescription = null) },
+                                            label = { Text(stringResource(R.string.tab_remote)) }
+                                        )
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 4,
+                                            onClick = { viewModel.selectTab(4) },
+                                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                            label = { Text(stringResource(R.string.tab_more)) }
+                                        )
                                     }
+                                }
+                            }
+                        ) { innerPadding ->
+                            val bn = state.language == "bn"
+                            val currentBarTitle = when (currentGuideKey) {
+                                "connect" -> if (bn) "কানেক্ট" else "Connect"
+                                "files" -> if (bn) "ফাইলস ও Bubble Drop" else "Files & Bubble Drop"
+                                "tools" -> if (bn) "টুলস ও স্ট্রিম" else "Tools & Streams"
+                                else -> if (bn) "সেটিংস ও নির্মাতা" else "Settings & Creator"
+                            }
 
-                                    else -> MoreScreen(
-                                        state = state,
-                                        userEmail = savedUserEmail,
-                                        userName = savedUserName,
-                                        onEditAccount = { showLoginDialog = true },
-                                        onLanguageChange = viewModel::setLanguage,
-                                        onThemeChange = viewModel::setThemeMode,
-                                        onForgetPc = viewModel::forgetPc,
-                                        onCheckForUpdates = { viewModel.checkForUpdates(notifyIfFound = true) },
-                                        onOpenGuide = { key -> activeGuideKey = key },
-                                        onResetGuides = {
-                                            viewModel.store.resetAllGuides()
-                                            showWelcomeGuide = true
-                                        }
+                            Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+                                // InputScreen renders its own integrated Header + Info + 3-dot Menu
+                                if (state.activeTab != 1) {
+                                    TabInfoBar(
+                                        title = currentBarTitle,
+                                        bn = bn,
+                                        onInfoClick = { activeGuideKey = currentGuideKey }
                                     )
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when (state.activeTab) {
+                                        0 -> ConnectScreen(
+                                            state = state,
+                                            client = viewModel.client,
+                                            onScan = { viewModel.scanNetwork(autoConnectIfTrusted = false) },
+                                            onScanQr = ::launchQrScanner,
+                                            onManualIpChange = viewModel::updateManualIp,
+                                            onConnectManual = viewModel::connectToManualIp,
+                                            onConnectDiscovered = viewModel::connectToDiscovered,
+                                            onConnectTrusted = viewModel::connectToTrusted,
+                                            onSubmitPairing = viewModel::submitPairing,
+                                            onAddCustomShortcut = viewModel::addCustomShortcut,
+                                            onRemoveCustomShortcut = viewModel::removeCustomShortcut,
+                                            onPowerConfirmed = viewModel::sendPowerConfirmed,
+                                            onDisconnect = viewModel::disconnect
+                                        )
+
+                                        1 -> InputScreen(
+                                            state = state,
+                                            client = viewModel.client,
+                                            onLeftHandedChange = viewModel::setLeftHandedMouse,
+                                            onSensitivityChange = viewModel::setPointerSensitivity,
+                                            onOpenGuide = { activeGuideKey = "input" }
+                                        )
+
+                                        2 -> FilesScreen(
+                                            state = state,
+                                            onPickFiles = {
+                                                runCatching { filePickerLauncher.launch(arrayOf("*/*")) }
+                                            },
+                                            onRemoveStaged = viewModel::removeStagedFile,
+                                            onSendFileNow = { file -> viewModel.sendStagedFile(file, "manual") },
+                                            onBubblePreview = viewModel::sendBubblePreview,
+                                            onBubbleCommit = viewModel::commitBubbleDrop,
+                                            onBubbleCancel = viewModel::cancelBubbleDrop,
+                                            onSendNote = viewModel::sendNote,
+                                            onRefreshPcFiles = { viewModel.refreshPcFiles() },
+                                            onPullPcFile = viewModel::pullPcFile,
+                                            onCreateGuestLink = viewModel::createGuestLinkForPcFile,
+                                            onRevokeGuestLink = viewModel::revokeGuestLink
+                                        )
+
+                                        3 -> ToolsScreen(
+                                            state = state,
+                                            client = viewModel.client,
+                                            camMicStreamer = camMicStreamer,
+                                            selectedTool = selectedTool,
+                                            onSelectTool = { selectedTool = it },
+                                            onRequestMediaPermissions = ::ensureCameraAndMicPermissions,
+                                            onToggleAudio = viewModel::toggleAudioStream,
+                                            onMutePcChange = viewModel::setMutePcWhileStreaming,
+                                            onToggleScreen = viewModel::toggleScreenStream,
+                                            onEnterFullscreen = viewModel::setFullscreenMode,
+                                            onRefreshStats = viewModel::refreshSysStats
+                                        )
+
+                                        else -> MoreScreen(
+                                            state = state,
+                                            userEmail = savedUserEmail,
+                                            userName = savedUserName,
+                                            onEditAccount = { showLoginDialog = true },
+                                            onLanguageChange = viewModel::setLanguage,
+                                            onThemeChange = viewModel::setThemeMode,
+                                            onForgetPc = viewModel::forgetPc,
+                                            onCheckForUpdates = { viewModel.checkForUpdates(notifyIfFound = true) },
+                                            onOpenGuide = { key -> activeGuideKey = key },
+                                            onResetGuides = {
+                                                viewModel.store.resetAllGuides()
+                                                showWelcomeGuide = true
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    // Account Login Confirmation Modal (auto-opens on connect)
-                    if (showLoginDialog && !showWelcomeGuide && state.fullscreenMode.isEmpty()) {
-                        AccountLoginDialog(
-                            bn = state.language == "bn",
-                            initialEmail = savedUserEmail,
-                            initialName = savedUserName,
-                            onConfirm = { email, fullName, _ ->
-                                viewModel.store.userEmail = email
-                                viewModel.store.userName = fullName
-                                viewModel.store.userAccountConfirmed = true
-                                savedUserEmail = email
-                                savedUserName = fullName
-                                showLoginDialog = false
-                                // Also send note to PC so Windows shows who logged in
-                                viewModel.sendNote("[User Login] $fullName <$email>")
-                            },
-                            onDismiss = {
-                                loginDismissedThisSession = true
-                                showLoginDialog = false
-                            }
-                        )
-                    }
+                        // Account Login Confirmation Modal (auto-opens on connect)
+                        if (showLoginDialog && !showWelcomeGuide && state.fullscreenMode.isEmpty()) {
+                            AccountLoginDialog(
+                                bn = state.language == "bn",
+                                initialEmail = savedUserEmail,
+                                initialName = savedUserName,
+                                onConfirm = { email, fullName, _ ->
+                                    viewModel.store.userEmail = email
+                                    viewModel.store.userName = fullName
+                                    viewModel.store.userAccountConfirmed = true
+                                    savedUserEmail = email
+                                    savedUserName = fullName
+                                    showLoginDialog = false
+                                    viewModel.sendNote("[User Login] $fullName <$email>")
+                                },
+                                onDismiss = {
+                                    loginDismissedThisSession = true
+                                    showLoginDialog = false
+                                }
+                            )
+                        }
 
-                    // First-launch Welcome Guide (with Saied Ahammad circular photo + Dua request)
-                    if (showWelcomeGuide && state.fullscreenMode.isEmpty()) {
-                        WelcomeGuideDialog(
-                            bn = state.language == "bn",
-                            onDismiss = {
-                                viewModel.store.hasSeenWelcomeGuide = true
-                                showWelcomeGuide = false
-                            }
-                        )
-                    }
+                        // First-launch Welcome Guide (with Saied Ahammad circular photo + Dua request)
+                        if (showWelcomeGuide && state.fullscreenMode.isEmpty()) {
+                            WelcomeGuideDialog(
+                                bn = state.language == "bn",
+                                onDismiss = {
+                                    viewModel.store.hasSeenWelcomeGuide = true
+                                    showWelcomeGuide = false
+                                }
+                            )
+                        }
 
-                    // Per-tab / Info-button Bangla Instruction Popup
-                    val guideToShow = activeGuideKey
-                    if (!showWelcomeGuide && guideToShow != null && state.fullscreenMode.isEmpty()) {
-                        SectionGuideDialog(
-                            section = AppGuides.byKey(guideToShow),
-                            bn = state.language == "bn",
-                            onDismiss = {
-                                viewModel.store.markTabGuideSeen(guideToShow)
-                                activeGuideKey = null
-                            }
-                        )
-                    }
+                        // Per-tab / Info-button Bangla Instruction Popup
+                        val guideToShow = activeGuideKey
+                        if (!showWelcomeGuide && guideToShow != null && state.fullscreenMode.isEmpty()) {
+                            SectionGuideDialog(
+                                section = AppGuides.byKey(guideToShow),
+                                bn = state.language == "bn",
+                                onDismiss = {
+                                    viewModel.store.markTabGuideSeen(guideToShow)
+                                    activeGuideKey = null
+                                }
+                            )
+                        }
 
-                    // Fullscreen Landscape Overlays (rendered above Scaffold so bottom bar is completely hidden)
-                    when (state.fullscreenMode) {
-                        "screen" -> FullscreenRemoteOverlay(
-                            state = state,
-                            client = viewModel.client,
-                            onStopStream = { viewModel.toggleScreenStream(false) },
-                            onExit = { viewModel.setFullscreenMode("") }
-                        )
+                        // Fullscreen Landscape Overlays
+                        when (state.fullscreenMode) {
+                            "screen" -> FullscreenRemoteOverlay(
+                                state = state,
+                                client = viewModel.client,
+                                onStopStream = { viewModel.toggleScreenStream(false) },
+                                onExit = { viewModel.setFullscreenMode("") }
+                            )
 
-                        "gamepad" -> FullscreenGamepadOverlay(
-                            state = state,
-                            client = viewModel.client,
-                            onExit = { viewModel.setFullscreenMode("") }
-                        )
-                    }
+                            "gamepad" -> FullscreenGamepadOverlay(
+                                state = state,
+                                client = viewModel.client,
+                                onExit = { viewModel.setFullscreenMode("") }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
+    private fun ensureCameraAndMicPermissions(onGranted: () -> Unit) {
+        val needed = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (needed.isEmpty()) {
+            onGranted()
+        } else {
+            pendingMediaPermissionAction = onGranted
+            mediaPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.tryAutoReconnectIfNeeded()
+    }
+
+    override fun onDestroy() {
+        if (::camMicStreamer.isInitialized) {
+            camMicStreamer.stopAll()
+        }
+        super.onDestroy()
     }
 
     private fun launchQrScanner() {

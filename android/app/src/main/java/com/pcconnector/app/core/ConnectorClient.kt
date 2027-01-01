@@ -185,8 +185,8 @@ class ConnectorClient(
                 connectedIp = ip.trim()
 
                 socket = sslSocket
-                input = DataInputStream(BufferedInputStream(sslSocket.inputStream, 65536))
-                output = DataOutputStream(BufferedOutputStream(sslSocket.outputStream, 65536))
+                input = DataInputStream(BufferedInputStream(sslSocket.inputStream, 16384))
+                output = DataOutputStream(BufferedOutputStream(sslSocket.outputStream, 16384))
 
                 readJob = scope.launch { readLoop(myEpoch) }
                 pingJob = scope.launch { pingLoop(myEpoch) }
@@ -591,6 +591,7 @@ class ConnectorClient(
     }
 
     fun isBluetoothAudioConnected(): Boolean = audioPlayer.isBluetoothConnected()
+    val audioFramesReceived: Long get() = audioPlayer.framesPlayed
 
     fun setAudioStreaming(enabled: Boolean, mutePc: Boolean = true) {
         if (!isAuthenticated) return

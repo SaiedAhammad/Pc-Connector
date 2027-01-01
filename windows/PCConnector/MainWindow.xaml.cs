@@ -455,23 +455,47 @@ public partial class MainWindow : Window
         GuestQrImage.Visibility = Visibility.Visible;
     }
 
+    private static void OpenUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("cmd.exe", $"/c start \"\" \"{url}\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+            }
+            catch
+            {
+                Clipboard.SetText(url);
+                MessageBox.Show($"Could not open browser automatically.\nThe link has been copied:\n{url}", "PC Connector");
+            }
+        }
+    }
+
     private void OpenVddBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest") { UseShellExecute = true });
+        OpenUrl("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest");
 
     private void OpenObsBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://obsproject.com/download") { UseShellExecute = true });
+        OpenUrl("https://obsproject.com/download");
 
     private void OpenVigemBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://github.com/nefarius/ViGEmBus/releases/latest") { UseShellExecute = true });
+        OpenUrl("https://github.com/nefarius/ViGEmBus/releases/latest");
 
     private void OpenVbCableBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
+        OpenUrl("https://vb-audio.com/Cable/");
 
     private void FbProfileBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(CreatorAttribution.FacebookProfileUrl) { UseShellExecute = true });
+        OpenUrl(CreatorAttribution.FacebookProfileUrl);
 
     private void FbPageBtn_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(CreatorAttribution.FacebookPageUrl) { UseShellExecute = true });
+        OpenUrl(CreatorAttribution.FacebookPageUrl);
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {

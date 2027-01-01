@@ -246,15 +246,17 @@
       var isAndroid = /Android/i.test(ua);
       var isWindows = /Windows/i.test(ua);
 
-      function markDownloaded(versionTag) {
+      var AUTO_DL_KEY = "pcc_auto_downloaded_once";
+
+      function markDownloaded() {
         try {
-          localStorage.setItem("pcc_auto_dl_version", versionTag);
+          localStorage.setItem(AUTO_DL_KEY, "1");
         } catch (e) {}
       }
 
-      function alreadyDownloaded(versionTag) {
+      function alreadyDownloaded() {
         try {
-          return localStorage.getItem("pcc_auto_dl_version") === versionTag;
+          return localStorage.getItem(AUTO_DL_KEY) === "1";
         } catch (e) {
           return false;
         }
@@ -265,8 +267,8 @@
         windowsBtn.href = exeUrl;
         versionEl.textContent = label;
 
-        androidBtn.onclick = function () { markDownloaded(label); };
-        windowsBtn.onclick = function () { markDownloaded(label); };
+        androidBtn.onclick = function () { markDownloaded(); };
+        windowsBtn.onclick = function () { markDownloaded(); };
 
         if (isAndroid || isWindows) {
           var targetUrl = isAndroid ? apkUrl : exeUrl;
@@ -275,15 +277,15 @@
           if (isAndroid) androidBtn.classList.add("primary");
           else windowsBtn.classList.add("primary");
 
-          if (alreadyDownloaded(label)) {
+          if (alreadyDownloaded()) {
             banner.classList.add("done");
             statusTitle.textContent = "ইতিমধ্যেই ডাউনলোড হয়েছে ✓";
-            statusSub.textContent = "আপনার ডিভাইসে এই ভার্সন (" + label + ") আগেই ডাউনলোড করা হয়েছে। পুনরায় দরকার হলে নিচের বাটনে চাপ দিন।";
+            statusSub.textContent = "এই ব্রাউজারে আগে একবার অটো ডাউনলোড হয়েছে। নতুন ভার্সন (" + label + ") দরকার হলে নিচের বাটনে চাপ দিন।";
           } else {
             banner.classList.remove("done");
             statusTitle.textContent = "অটো ডাউনলোড হচ্ছে…";
-            statusSub.textContent = targetLabel + " (" + label + ") স্বয়ংক্রিয়ভাবে ডাউনলোড শুরু হচ্ছে। আর আবার ক্লিক করতে হবে না।";
-            markDownloaded(label);
+            statusSub.textContent = targetLabel + " (" + label + ") স্বয়ংক্রিয়ভাবে ডাউনলোড শুরু হচ্ছে। আর পরের বার অটো ডাউনলোড হবে না।";
+            markDownloaded();
             setTimeout(function () {
               window.location.href = targetUrl;
             }, 900);

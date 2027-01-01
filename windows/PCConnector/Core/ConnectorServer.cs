@@ -917,7 +917,8 @@ public sealed class ConnectorServer : IDisposable
     {
         var ssl = _activeStream;
         if (!_authenticated || ssl == null || pcmBytes.Length == 0) return;
-        await _writeLock.WaitAsync();
+        // Drop frame if write lock is busy >40ms so audio never builds a multi-second backlog
+        if (!await _writeLock.WaitAsync(40)) return;
         try
         {
             await Protocol.WriteFrameAsync(ssl, Protocol.TypeAudioPcm, pcmBytes, CancellationToken.None);
