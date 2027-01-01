@@ -113,6 +113,7 @@
     <div class="btns">
       <a id="androidBtn" class="btn" href="#">Android অ্যাপ ডাউনলোড (.apk)</a>
       <a id="windowsBtn" class="btn" href="#">Windows 10 / 11 সফটওয়্যার ডাউনলোড (.exe)</a>
+      <a id="releaseBtn" class="btn" href="https://github.com/SaiedAhammad/Pc-Connector/releases/latest">সব ফাইল দেখুন (GitHub Releases)</a>
     </div>
 
     <p class="note" id="compatNote">
@@ -123,8 +124,6 @@
 
   <script>
     (function () {
-      // GitHub Pages URL pattern: https://<owner>.github.io/<repo>/
-      // Replaced automatically by GitHub Actions during deploy (with fallback URL detection).
       var REPO_OWNER = "__GITHUB_OWNER__";
       var REPO_NAME = "__GITHUB_REPO__";
 
@@ -133,29 +132,28 @@
         var pathParts = window.location.pathname.split("/").filter(Boolean);
         if (hostParts.length >= 3 && hostParts[1] === "github") {
           REPO_OWNER = hostParts[0];
-          REPO_NAME = pathParts[0] || "pc-connector";
+          REPO_NAME = pathParts[0] || "Pc-Connector";
+        } else {
+          REPO_OWNER = "SaiedAhammad";
+          REPO_NAME = "Pc-Connector";
         }
       }
 
-      var baseUrl = (REPO_OWNER && REPO_OWNER.indexOf("__") !== 0)
-        ? "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest/download/"
-        : "";
+      var baseUrl = "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest/download/";
+      var releasePage = "https://github.com/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest";
 
       var apkUrl = baseUrl + "PCConnector.apk";
       var exeUrl = baseUrl + "PCConnector-Setup-x64.exe";
 
       var androidBtn = document.getElementById("androidBtn");
       var windowsBtn = document.getElementById("windowsBtn");
+      var releaseBtn = document.getElementById("releaseBtn");
       var statusEl = document.getElementById("status");
       var subtitleEl = document.getElementById("subtitle");
 
-      if (baseUrl) {
-        androidBtn.href = apkUrl;
-        windowsBtn.href = exeUrl;
-      } else {
-        statusEl.textContent = "GitHub Pages থেকে খুললে অটোমেটিক ডাউনলোড চালু হবে।";
-        return;
-      }
+      androidBtn.href = apkUrl;
+      windowsBtn.href = exeUrl;
+      releaseBtn.href = releasePage;
 
       var ua = navigator.userAgent || "";
       var isAndroid = /Android/i.test(ua);
