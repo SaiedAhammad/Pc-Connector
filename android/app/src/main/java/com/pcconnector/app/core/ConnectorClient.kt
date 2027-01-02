@@ -726,12 +726,19 @@ class ConnectorClient(
         }
     }
 
-    fun disconnect(silent: Boolean = false) {
+    fun sendPingNow() {
+        if (socket == null) return
+        scope.launch {
+            sendSafeJson(Protocol.TYPE_PING, JSONObject().apply { put("ts", System.currentTimeMillis()) })
+        }
+    }
+
+    fun disconnect(silent: Boolean = false, reason: String = "manual") {
         connectionEpoch.incrementAndGet()
         val wasConnected = socket != null
         closeCurrentSocketInternal()
         if (!silent && wasConnected) {
-            onEvent(ConnectionEvent.Disconnected("Disconnected"))
+            onEvent(ConnectionEvent.Disconnected(reason))
         }
     }
 
@@ -758,7 +765,7 @@ class ConnectorClient(
 
     private suspend fun pingLoop(myEpoch: Int) {
         while (scope.isActive && connectionEpoch.get() == myEpoch && socket != null) {
-            delay(6_000)
+            delay(5_000)
             if (connectionEpoch.get() != myEpoch) break
             sendSafeJson(Protocol.TYPE_PING, JSONObject().apply { put("ts", System.currentTimeMillis()) })
         }
@@ -796,7 +803,7 @@ class ConnectorClient(
                 val trusted = store.getTrustedPcById(pcId)
                 if (trusted != null && trusted.fingerprint != fp) {
                     disconnect(silent = true)
-                    onEvent(ConnectionEvent.Disconnected("Security alert: PC certificate changed! Forget and re-pair if you reinstalled Windows."))
+                    onEvent(ConnectionEvent.Disconnected("cert_mismatch"))
                     return
                 }
                 if (trusted != null && mac.isNotBlank() && trusted.macAddress != mac) {
@@ -866,8 +873,11 @@ class ConnectorClient(
             Protocol.TYPE_PONG -> Unit
 
             Protocol.TYPE_DISCONNECT -> {
+                val reason = runCatching { frame.asJson().optString("reason", "pc_disconnect") }
+                    .getOrDefault("pc_disconnect")
+                    .ifBlank { "pc_disconnect" }
                 disconnect(silent = true)
-                onEvent(ConnectionEvent.Disconnected("Laptop closed the connection"))
+                onEvent(ConnectionEvent.Disconnected(reason))
             }
 
             Protocol.TYPE_ERROR -> {

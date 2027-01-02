@@ -125,9 +125,6 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         camMicStreamer = PhoneCameraMicStreamer(applicationContext)
-        com.pcconnector.app.core.ConnectionKeepAliveService.onDisconnectRequested = {
-            viewModel.disconnect()
-        }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -207,6 +204,11 @@ class MainActivity : FragmentActivity() {
             }
 
             // Hierarchical Android Back button handling (minimizes to background when connected — NEVER drops LAN!)
+            val keepInBackgroundOnBack = state.activeTab == 0 && (
+                state.phase == ConnectionPhase.AUTHENTICATED ||
+                    state.phase == ConnectionPhase.CONNECTING ||
+                    state.phase == ConnectionPhase.WAITING_ACCEPT
+                )
             BackHandler(
                 enabled = state.fullscreenMode.isNotEmpty() ||
                     showWelcomeGuide ||
@@ -214,7 +216,7 @@ class MainActivity : FragmentActivity() {
                     showLoginDialog ||
                     (state.activeTab == 3 && selectedTool != null) ||
                     state.activeTab != 0 ||
-                    state.phase == ConnectionPhase.AUTHENTICATED
+                    keepInBackgroundOnBack
             ) {
                 when {
                     state.fullscreenMode.isNotEmpty() -> viewModel.setFullscreenMode("")
@@ -233,7 +235,7 @@ class MainActivity : FragmentActivity() {
                     }
                     state.activeTab == 3 && selectedTool != null -> selectedTool = null
                     state.activeTab != 0 -> viewModel.selectTab(0)
-                    state.phase == ConnectionPhase.AUTHENTICATED -> moveTaskToBack(true)
+                    keepInBackgroundOnBack -> moveTaskToBack(true)
                 }
             }
 

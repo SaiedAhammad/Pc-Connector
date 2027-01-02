@@ -6,11 +6,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.pcconnector.app.MainActivity
 import com.pcconnector.app.R
@@ -81,15 +83,24 @@ class ConnectionKeepAliveService : Service() {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentPending)
             .addAction(0, disconnectLabel, disconnectPending)
             .build()
 
         try {
-            startForeground(NOTIFICATION_ID, notification)
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
         } catch (_: Exception) {
-            releaseLocks()
-            stopSelf()
+            runCatching { startForeground(NOTIFICATION_ID, notification) }
+                .onFailure {
+                    releaseLocks()
+                    stopSelf()
+                }
         }
         return START_STICKY
     }

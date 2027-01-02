@@ -164,8 +164,11 @@ fun ConnectScreen(
                 if (isConnected || state.phase == ConnectionPhase.WAITING_ACCEPT || state.phase == ConnectionPhase.CONNECTING) {
                     OutlinedButton(onClick = onDisconnect) {
                         Text(
-                            if (state.phase == ConnectionPhase.CONNECTING) stringResource(R.string.cancel)
-                            else stringResource(R.string.disconnect)
+                            if (state.phase == ConnectionPhase.CONNECTING || state.phase == ConnectionPhase.WAITING_ACCEPT) {
+                                stringResource(R.string.cancel)
+                            } else {
+                                stringResource(R.string.disconnect)
+                            }
                         )
                     }
                 }

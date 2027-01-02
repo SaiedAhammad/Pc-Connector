@@ -3,7 +3,6 @@ package com.pcconnector.app.ui
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.pcconnector.app.core.CloudAccessManager
 import com.pcconnector.app.core.ConnectionEvent
 import com.pcconnector.app.core.ConnectionKeepAliveService
@@ -18,7 +17,10 @@ import com.pcconnector.app.core.TrustedPc
 import com.pcconnector.app.core.UpdateChecker
 import com.pcconnector.app.core.UpdateInfo
 import com.pcconnector.app.core.WakeOnLanHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -107,10 +109,26 @@ data class MainUiState(
     val incomingBubble: IncomingBubbleUi? = null
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val store = SecurityStore(application)
-    private val discovery = DiscoveryClient(application)
-    val client = ConnectorClient(application, store, ::handleConnectionEvent)
+/**
+ * Application-scoped session holder so pressing Home/Recents/Back or recreating MainActivity
+ * NEVER disconnects an active LAN connection or triggers an unwanted reconnect!
+ */
+private object AppSessionHolder {
+    @Volatile
+    private var instance: AppSession? = null
+
+    fun get(application: Application): AppSession {
+        return instance ?: synchronized(this) {
+            instance ?: AppSession(application).also { instance = it }
+        }
+    }
+}
+
+private class AppSession(private val app: Application) {
+    val store = SecurityStore(app)
+    private val discovery = DiscoveryClient(app)
+    val client = ConnectorClient(app, store, ::handleConnectionEvent)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Keep reconnecting automatically until user explicitly clicks Disconnect (or gets banned)
     private var userManuallyDisconnected = false
@@ -136,6 +154,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
+        ConnectionKeepAliveService.onDisconnectRequested = { disconnect() }
         if (!store.isBanned) {
             scanNetwork(autoConnectIfTrusted = true)
         }
@@ -146,7 +165,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startBanMonitorLoop() {
         banMonitorJob?.cancel()
-        banMonitorJob = viewModelScope.launch {
+        banMonitorJob = scope.launch {
             while (isActive) {
                 delay(60_000L)
                 if (store.userEmail.isNotBlank()) {
@@ -163,7 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.userName = cleanName
         store.userAccountConfirmed = true
         sendNote("[User Login] $cleanName <$cleanEmail>")
-        viewModelScope.launch {
+        scope.launch {
             val res = CloudAccessManager.registerOrHeartbeat(cleanEmail, cleanName)
             if (res.banned) {
                 applyBanLock(cleanEmail)
@@ -177,7 +196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val email = store.userEmail.trim()
         if (email.isBlank() || _state.value.checkingBan) return
         _state.update { it.copy(checkingBan = true) }
-        viewModelScope.launch {
+        scope.launch {
             val banned = CloudAccessManager.checkIsBanned(email)
             _state.update { it.copy(checkingBan = false) }
             if (banned) {
@@ -194,7 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.isBanned = true
         userManuallyDisconnected = true
         reconnectJob?.cancel()
-        ConnectionKeepAliveService.stop(getApplication())
+        ConnectionKeepAliveService.stop(app)
         client.disconnect(silent = true)
         _state.update {
             it.copy(
@@ -222,7 +241,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (userManuallyDisconnected || store.isBanned) return
         if (store.getTrustedPcs().isEmpty()) return
         if (reconnectJob?.isActive == true) return
-        reconnectJob = viewModelScope.launch {
+        reconnectJob = scope.launch {
             val delaysMs = longArrayOf(4_000L, 8_000L, 15_000L, 30_000L)
             var attempt = 0
             while (isActive && !userManuallyDisconnected && !store.isBanned &&
@@ -241,7 +260,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tryAutoReconnectIfNeeded() {
         if (userManuallyDisconnected || store.isBanned) return
-        if (_state.value.phase != ConnectionPhase.DISCONNECTED) return
+        val phase = _state.value.phase
+        if (phase == ConnectionPhase.AUTHENTICATED) {
+            // Keep existing live background socket untouched — just verify with a light ping
+            client.sendPingNow()
+            return
+        }
+        if (phase != ConnectionPhase.DISCONNECTED) return
         if (store.getTrustedPcs().isEmpty()) return
         // Always scan LAN first so DHCP IP changes (phone hotspot / Wi-Fi) are picked up immediately!
         autoScanFallbackUsed = false
@@ -251,7 +276,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdates(notifyIfFound: Boolean = false) {
         if (_state.value.checkingUpdate) return
         _state.update { it.copy(checkingUpdate = true) }
-        viewModelScope.launch {
+        scope.launch {
             val info = UpdateChecker.check()
             _state.update {
                 it.copy(
@@ -262,7 +287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (notifyIfFound && info.hasUpdate) {
                 UpdateChecker.showUpdateNotification(
-                    getApplication(),
+                    app,
                     info,
                     isBangla = _state.value.language == "bn"
                 )
@@ -285,7 +310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun scanNetwork(autoConnectIfTrusted: Boolean = false, fallbackToLastTrustedIp: Boolean = false) {
         if (_state.value.isScanning) return
         _state.update { it.copy(isScanning = true, errorMessage = "") }
-        viewModelScope.launch {
+        scope.launch {
             val found = discovery.discover(store.deviceId, store.deviceName)
             // Keep saved trusted PC IPs automatically synced with the latest live LAN IP
             val trustedList = store.getTrustedPcs()
@@ -346,7 +371,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pcName = qr.optString("pcName", ip)
 
             if (ip.isBlank()) {
-                _state.update { it.copy(errorMessage = "QR code does not contain a valid PC IP.") }
+                val bn = _state.value.language == "bn"
+                _state.update {
+                    it.copy(
+                        errorMessage = if (bn) "QR কোডে সঠিক PC IP পাওয়া যায়নি।"
+                        else "QR code does not contain a valid PC IP."
+                    )
+                }
                 return
             }
 
@@ -367,7 +398,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             client.connect(ip, port, expectedFingerprint = fp.ifBlank { null })
         } catch (_: Exception) {
-            _state.update { it.copy(errorMessage = "Invalid QR code format.") }
+            val bn = _state.value.language == "bn"
+            _state.update {
+                it.copy(
+                    errorMessage = if (bn) "QR কোডের তথ্য সঠিক নয়। ল্যাপটপের নতুন QR স্ক্যান করুন।"
+                    else "Invalid QR code format."
+                )
+            }
         }
     }
 
@@ -438,7 +475,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (qr.has("password")) finalPassword = qr.optString("password")
                 method = "qr"
             } catch (_: Exception) {
-                _state.update { it.copy(errorMessage = "Invalid QR JSON format") }
+                val bn = _state.value.language == "bn"
+                _state.update {
+                    it.copy(
+                        errorMessage = if (bn) "QR JSON সঠিক নয়।" else "Invalid QR JSON format."
+                    )
+                }
                 return
             }
         }
@@ -450,8 +492,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userManuallyDisconnected = true
         reconnectJob?.cancel()
         pendingQrAutoPin = ""
-        ConnectionKeepAliveService.stop(getApplication())
-        client.disconnect(silent = false)
+        ConnectionKeepAliveService.stop(app)
+        client.disconnect(silent = true)
+        _state.update {
+            it.copy(
+                phase = ConnectionPhase.DISCONNECTED,
+                statusMessage = "",
+                errorMessage = "",
+                audioStreaming = false,
+                audioError = "",
+                screenStreaming = false,
+                screenFrameBytes = null,
+                fullscreenMode = ""
+            )
+        }
     }
 
     fun forgetPc(pcId: String) {
@@ -476,7 +530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun wakePcWithLan(pc: TrustedPc, onResult: (Boolean) -> Unit) {
         userManuallyDisconnected = false
-        viewModelScope.launch {
+        scope.launch {
             val ok = WakeOnLanHelper.sendMagicPacket(pc.macAddress, pc.lastIp)
             onResult(ok)
             if (ok) {
@@ -689,6 +743,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ConnectionEvent.PairResult -> {
+                val bn = _state.value.language == "bn"
                 if (event.ok) {
                     _state.update {
                         it.copy(
@@ -698,10 +753,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
+                    val pairErr = when (event.reason.trim().lowercase()) {
+                        "rate_limited" -> if (bn) {
+                            "ভুল কোড অনেকবার দেওয়া হয়েছে। ৩০ সেকেন্ড পরে আবার চেষ্টা করুন।"
+                        } else {
+                            "Too many wrong attempts. Wait 30 seconds and try again."
+                        }
+                        "bad_pin" -> if (bn) {
+                            "৬-অঙ্কের পেয়ারিং কোড মেলেনি। ল্যাপটপের কোড দেখে আবার দিন।"
+                        } else {
+                            "6-digit pairing PIN did not match. Check the PIN on your laptop."
+                        }
+                        "bad_password" -> if (bn) {
+                            "ল্যাপটপের পাসওয়ার্ড মেলেনি। সঠিক পাসওয়ার্ড দিন।"
+                        } else {
+                            "Laptop password did not match. Please try again."
+                        }
+                        else -> if (bn) {
+                            "পেয়ারিং সম্পন্ন হয়নি (${event.reason})।"
+                        } else {
+                            "Pairing failed (${event.reason})."
+                        }
+                    }
                     _state.update {
                         it.copy(
                             phase = ConnectionPhase.NEEDS_PAIRING,
-                            errorMessage = "Pairing failed: ${event.reason}"
+                            errorMessage = pairErr
                         )
                     }
                 }
@@ -724,7 +801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 reconnectJob?.cancel()
                 ConnectionKeepAliveService.start(
-                    getApplication(),
+                    app,
                     event.pcName,
                     isBangla = _state.value.language == "bn"
                 )
@@ -733,36 +810,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ConnectionEvent.Rejected -> {
+                val bn = _state.value.language == "bn"
+                userManuallyDisconnected = true
                 reconnectJob?.cancel()
-                ConnectionKeepAliveService.stop(getApplication())
+                ConnectionKeepAliveService.stop(app)
+                val rejectMsg = when (event.reason.trim().lowercase()) {
+                    "rejected", "declined" -> if (bn) {
+                        "ল্যাপটপ থেকে সংযোগের অনুরোধ বাতিল (Decline) করা হয়েছে।"
+                    } else {
+                        "Connection request was declined on your laptop."
+                    }
+                    "invalid_token" -> if (bn) {
+                        "ল্যাপটপের পেয়ারিং অনুমোদন মেলেনি। সেভ করা PC মুছে আবার পেয়ার করুন।"
+                    } else {
+                        "Pairing approval is invalid on your laptop. Forget this PC and pair again."
+                    }
+                    else -> if (bn) {
+                        "ল্যাপটপ থেকে সংযোগ গ্রহণ করা হয়নি (${event.reason})।"
+                    } else {
+                        "Laptop did not accept connection (${event.reason})."
+                    }
+                }
                 _state.update {
                     it.copy(
                         phase = ConnectionPhase.DISCONNECTED,
+                        statusMessage = "",
                         audioStreaming = false,
                         audioError = "",
                         screenStreaming = false,
+                        screenFrameBytes = null,
                         fullscreenMode = "",
-                        errorMessage = "Laptop rejected connection (${event.reason})"
+                        errorMessage = rejectMsg
                     )
                 }
                 client.disconnect(silent = true)
             }
 
             is ConnectionEvent.Disconnected -> {
-                val rawMsg = event.message
-                val isUnreachable = rawMsg.contains("EHOSTUNREACH", ignoreCase = true) ||
+                val bn = _state.value.language == "bn"
+                val rawMsg = event.message.trim()
+                val wasAuthenticatedBefore = _state.value.phase == ConnectionPhase.AUTHENTICATED
+
+                val isPcClosed = rawMsg.equals("pc_disconnect", ignoreCase = true) ||
+                    rawMsg.contains("Laptop closed", ignoreCase = true)
+                val isCertMismatch = rawMsg.equals("cert_mismatch", ignoreCase = true) ||
+                    rawMsg.contains("certificate", ignoreCase = true)
+                val isTransientDrop = rawMsg.contains("EHOSTUNREACH", ignoreCase = true) ||
                     rawMsg.contains("No route to host", ignoreCase = true) ||
                     rawMsg.contains("ENETUNREACH", ignoreCase = true) ||
+                    rawMsg.contains("Network is unreachable", ignoreCase = true) ||
                     rawMsg.contains("ETIMEDOUT", ignoreCase = true) ||
+                    rawMsg.contains("timed out", ignoreCase = true) ||
                     rawMsg.contains("ECONNREFUSED", ignoreCase = true) ||
-                    rawMsg.contains("failed to connect", ignoreCase = true)
+                    rawMsg.contains("failed to connect", ignoreCase = true) ||
+                    rawMsg.contains("Connection reset", ignoreCase = true) ||
+                    rawMsg.contains("Broken pipe", ignoreCase = true) ||
+                    rawMsg.contains("abort", ignoreCase = true) ||
+                    rawMsg.contains("Socket closed", ignoreCase = true) ||
+                    rawMsg.contains("EOF", ignoreCase = true) ||
+                    rawMsg.contains("Connection lost", ignoreCase = true) ||
+                    rawMsg.contains("Connection failed", ignoreCase = true) ||
+                    rawMsg.contains("Unable to resolve host", ignoreCase = true) ||
+                    rawMsg.contains("SSL", ignoreCase = true)
 
-                val bn = _state.value.language == "bn"
+                if (isPcClosed || isCertMismatch) {
+                    userManuallyDisconnected = true
+                    reconnectJob?.cancel()
+                }
+
                 val friendlyError = when {
-                    rawMsg == "Disconnected" -> ""
-                    isUnreachable && bn -> "ল্যাপটপের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। স্বয়ংক্রিয়ভাবে আবার যুক্ত হওয়ার চেষ্টা চলছে…"
-                    isUnreachable -> "Connection dropped. Automatically reconnecting in the background…"
-                    else -> rawMsg
+                    isPcClosed -> if (bn) {
+                        "ল্যাপটপ থেকে সংযোগ বিচ্ছিন্ন করা হয়েছে।"
+                    } else {
+                        "Disconnected by laptop."
+                    }
+                    userManuallyDisconnected || rawMsg.equals("Disconnected", ignoreCase = true) || rawMsg.equals("manual", ignoreCase = true) -> ""
+                    isCertMismatch -> if (bn) {
+                        "ল্যাপটপের নিরাপত্তা সার্টিফিকেট বদলে গেছে। সেভ করা PC মুছে আবার পেয়ার করুন।"
+                    } else {
+                        "Laptop security certificate changed. Forget PC and pair again."
+                    }
+                    isTransientDrop && wasAuthenticatedBefore -> if (bn) {
+                        "ল্যাপটপের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। স্বয়ংক্রিয়ভাবে আবার যুক্ত হওয়ার চেষ্টা চলছে…"
+                    } else {
+                        "Connection dropped. Automatically reconnecting in the background…"
+                    }
+                    isTransientDrop -> if (bn) {
+                        "ল্যাপটপের সাথে সংযোগ করা যায়নি। একই Wi-Fi / Hotspot চালু আছে কিনা এবং ল্যাপটপে PC Connector খোলা আছে কিনা দেখুন।"
+                    } else {
+                        "Could not reach laptop. Make sure both share Wi-Fi/Hotspot and PC Connector is open."
+                    }
+                    rawMsg.isBlank() -> ""
+                    else -> if (bn) "সংযোগ বিচ্ছিন্ন হয়েছে ($rawMsg)।" else "Disconnected ($rawMsg)."
                 }
 
                 _state.update {
@@ -778,9 +917,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                // Only stop keep-alive service on explicit manual disconnect or ban!
+                // Only stop keep-alive service on explicit manual disconnect, laptop disconnect, or ban!
                 if (userManuallyDisconnected || store.isBanned) {
-                    ConnectionKeepAliveService.stop(getApplication())
+                    ConnectionKeepAliveService.stop(app)
                 } else {
                     scheduleReconnectBackoff()
                 }
@@ -810,7 +949,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    _state.update { it.copy(errorMessage = event.message.ifBlank { "Could not create guest link" }) }
+                    val bn = _state.value.language == "bn"
+                    _state.update {
+                        it.copy(
+                            errorMessage = event.message.ifBlank {
+                                if (bn) "গেস্ট লিংক তৈরি করা যায়নি।" else "Could not create guest link."
+                            }
+                        )
+                    }
                 }
             }
 
@@ -880,7 +1026,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (event.done) {
-                    hideBubbleJob = viewModelScope.launch {
+                    hideBubbleJob = scope.launch {
                         delay(3200L)
                         _state.update { st ->
                             if (st.incomingBubble?.id == event.id) st.copy(incomingBubble = null) else st
@@ -890,13 +1036,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+}
 
-    override fun onCleared() {
-        reconnectJob?.cancel()
-        banMonitorJob?.cancel()
-        hideBubbleJob?.cancel()
-        ConnectionKeepAliveService.stop(getApplication())
-        client.disconnect(silent = true)
-        super.onCleared()
-    }
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val session = AppSessionHolder.get(application)
+
+    val store: SecurityStore get() = session.store
+    val client: ConnectorClient get() = session.client
+    val state: StateFlow<MainUiState> get() = session.state
+
+    fun confirmAccount(email: String, fullName: String) = session.confirmAccount(email, fullName)
+    fun checkBanStatus() = session.checkBanStatus()
+    fun tryAutoReconnectIfNeeded() = session.tryAutoReconnectIfNeeded()
+    fun checkForUpdates(notifyIfFound: Boolean = false) = session.checkForUpdates(notifyIfFound)
+    fun selectTab(index: Int) = session.selectTab(index)
+    fun updateManualIp(ip: String) = session.updateManualIp(ip)
+    fun scanNetwork(autoConnectIfTrusted: Boolean = false, fallbackToLastTrustedIp: Boolean = false) =
+        session.scanNetwork(autoConnectIfTrusted, fallbackToLastTrustedIp)
+    fun connectFromQrScan(qrRaw: String) = session.connectFromQrScan(qrRaw)
+    fun connectToDiscovered(pc: DiscoveredPc) = session.connectToDiscovered(pc)
+    fun connectToManualIp(ipRaw: String) = session.connectToManualIp(ipRaw)
+    fun connectToTrusted(pc: TrustedPc) = session.connectToTrusted(pc)
+    fun submitPairing(pin: String, password: String, qrJsonRaw: String) = session.submitPairing(pin, password, qrJsonRaw)
+    fun disconnect() = session.disconnect()
+    fun forgetPc(pcId: String) = session.forgetPc(pcId)
+    fun updateTrustedPcMac(pcId: String, rawMac: String, onDone: (Boolean) -> Unit = {}) =
+        session.updateTrustedPcMac(pcId, rawMac, onDone)
+    fun wakePcWithLan(pc: TrustedPc, onResult: (Boolean) -> Unit) = session.wakePcWithLan(pc, onResult)
+    fun setLeftHandedMouse(enabled: Boolean) = session.setLeftHandedMouse(enabled)
+    fun setPointerSensitivity(value: Float) = session.setPointerSensitivity(value)
+    fun setLanguage(lang: String) = session.setLanguage(lang)
+    fun setThemeMode(mode: String) = session.setThemeMode(mode)
+    fun stageFile(uri: Uri, fromShare: Boolean = false) = session.stageFile(uri, fromShare)
+    fun removeStagedFile(id: String) = session.removeStagedFile(id)
+    fun clearAllStagedFiles() = session.clearAllStagedFiles()
+    fun sendStagedFile(file: StagedFile, origin: String = "manual") = session.sendStagedFile(file, origin)
+    fun sendBubblePreview(file: StagedFile, edge: String, progress: Float) =
+        session.sendBubblePreview(file, edge, progress)
+    fun commitBubbleDrop(file: StagedFile) = session.commitBubbleDrop(file)
+    fun cancelBubbleDrop(file: StagedFile) = session.cancelBubbleDrop(file)
+    fun sendNote(text: String) = session.sendNote(text)
+    fun refreshPcFiles(path: String = state.value.pcPath) = session.refreshPcFiles(path)
+    fun pullPcFile(entry: PcFileEntry) = session.pullPcFile(entry)
+    fun addCustomShortcut(label: String, keys: List<String>) = session.addCustomShortcut(label, keys)
+    fun removeCustomShortcut(index: Int) = session.removeCustomShortcut(index)
+    fun createGuestLinkForPcFile(entry: PcFileEntry) = session.createGuestLinkForPcFile(entry)
+    fun revokeGuestLink() = session.revokeGuestLink()
+    fun sendPowerConfirmed(action: String) = session.sendPowerConfirmed(action)
+    fun toggleAudioStream(enabled: Boolean) = session.toggleAudioStream(enabled)
+    fun setMutePcWhileStreaming(mute: Boolean) = session.setMutePcWhileStreaming(mute)
+    fun toggleScreenStream(enabled: Boolean) = session.toggleScreenStream(enabled)
+    fun setFullscreenMode(mode: String) = session.setFullscreenMode(mode)
+    fun refreshSysStats() = session.refreshSysStats()
 }

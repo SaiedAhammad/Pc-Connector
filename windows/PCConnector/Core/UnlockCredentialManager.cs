@@ -54,11 +54,29 @@ public sealed class UnlockCredentialManager : IDisposable
     }
 
     public bool HasSavedCredentials => File.Exists(DataFile);
-    public bool IsEnabled => IsCredProvRegistered && HasSavedCredentials;
+    public bool IsRuntimeEnabled { get; private set; } = true;
+    public bool IsEnabled => IsCredProvRegistered && HasSavedCredentials && IsRuntimeEnabled;
+
+    public void SetRuntimeEnabled(bool enabled)
+    {
+        IsRuntimeEnabled = enabled;
+        if (!enabled)
+        {
+            lock (_stateLock)
+            {
+                _unlockExpiresUtc = DateTime.MinValue;
+            }
+            StopPipeServer();
+        }
+        else if (IsCredProvRegistered && HasSavedCredentials)
+        {
+            StartPipeServer();
+        }
+    }
 
     public void StartPipeServer()
     {
-        if (_cts != null) return;
+        if (!IsRuntimeEnabled || _cts != null) return;
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         _pipeLoop = Task.Run(() => PipeServerLoopAsync(ct), ct);
@@ -78,7 +96,8 @@ public sealed class UnlockCredentialManager : IDisposable
     /// </summary>
     public bool TriggerUnlock()
     {
-        if (!HasSavedCredentials) return false;
+        if (!IsRuntimeEnabled || !IsCredProvRegistered || !HasSavedCredentials) return false;
+        StartPipeServer();
         lock (_stateLock)
         {
             _unlockExpiresUtc = DateTime.UtcNow.AddSeconds(15);
@@ -142,6 +161,8 @@ public sealed class UnlockCredentialManager : IDisposable
     {
         try
         {
+            SetRuntimeEnabled(false);
+
             if (File.Exists(DataFile))
             {
                 try { File.Delete(DataFile); } catch { }
