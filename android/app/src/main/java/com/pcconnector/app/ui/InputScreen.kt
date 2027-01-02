@@ -1,17 +1,26 @@
 package com.pcconnector.app.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,7 +51,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -146,7 +157,13 @@ fun InputScreen(
         }
     }
 
-    val voiceLauncher = rememberLauncherForActivityResult(
+    var activeVoiceLang by remember { mutableStateOf<String?>(null) } // null = off, "bn-BD", "en-US"
+    var pendingVoiceLang by remember { mutableStateOf<String?>(null) }
+    var voiceStatusText by remember { mutableStateOf("") }
+    var lastVoiceHeard by remember { mutableStateOf("") }
+    val voiceHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val voiceFallbackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -154,6 +171,182 @@ fun InputScreen(
             val spoken = matches?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 client.sendText("$spoken ")
+                lastVoiceHeard = spoken
+            }
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingVoiceLang
+        pendingVoiceLang = null
+        if (granted && target != null) {
+            activeVoiceLang = target
+        } else if (!granted) {
+            Toast.makeText(
+                context,
+                if (bn) "ভয়েস টাইপিংয়ের জন্য মাইক্রোফোন অনুমতি দিন।" else "Please allow Microphone permission for voice typing.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun toggleContinuousVoice(lang: String) {
+        if (activeVoiceLang == lang) {
+            activeVoiceLang = null
+            voiceStatusText = ""
+            return
+        }
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            pendingVoiceLang = lang
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, if (lang == "bn-BD") "বাংলায় বলুন…" else "Speak English…")
+            }
+            runCatching { voiceFallbackLauncher.launch(intent) }
+            return
+        }
+        lastVoiceHeard = ""
+        activeVoiceLang = lang
+    }
+
+    // Continuous Voice Typing: automatically restarts after every sentence or pause until user explicitly stops it.
+    DisposableEffect(activeVoiceLang) {
+        val lang = activeVoiceLang
+        if (lang == null) {
+            onDispose { }
+        } else {
+            var disposed = false
+            var consecutiveNetErrors = 0
+            val sr = SpeechRecognizer.createSpeechRecognizer(context)
+            val recogIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+            }
+
+            fun scheduleRestart(delayMs: Long) {
+                if (disposed) return
+                voiceHandler.removeCallbacksAndMessages(null)
+                voiceHandler.postDelayed({
+                    if (disposed) return@postDelayed
+                    runCatching { sr.cancel() }
+                    runCatching { sr.startListening(recogIntent) }
+                }, delayMs)
+            }
+
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    consecutiveNetErrors = 0
+                    voiceStatusText = if (bn) {
+                        if (lang == "bn-BD") "বাংলা শুনছি… থামলেও বন্ধ হবে না"
+                        else "English শুনছি… থামলেও বন্ধ হবে না"
+                    } else {
+                        if (lang == "bn-BD") "Listening (Bangla)… stays on until stopped"
+                        else "Listening (English)… stays on until stopped"
+                    }
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    if (!disposed) {
+                        voiceStatusText = if (bn) "প্রসেস হচ্ছে… পরের কথার জন্য প্রস্তুত" else "Sending… ready for next phrase"
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                    if (!partial.isNullOrBlank()) {
+                        lastVoiceHeard = partial
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    consecutiveNetErrors = 0
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                    if (!spoken.isNullOrBlank()) {
+                        client.sendText("$spoken ")
+                        lastVoiceHeard = spoken
+                    }
+                    // Immediately re-arm recognizer so pausing never closes voice typing
+                    scheduleRestart(140L)
+                }
+
+                override fun onError(error: Int) {
+                    if (disposed) return
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        SpeechRecognizer.ERROR_CLIENT -> scheduleRestart(220L)
+
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(450L)
+
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                            consecutiveNetErrors++
+                            if (consecutiveNetErrors <= 5) {
+                                voiceStatusText = if (bn) "নেটওয়ার্ক ধীর — আবার চেষ্টা করছি…" else "Network slow — retrying…"
+                                scheduleRestart(900L)
+                            } else {
+                                activeVoiceLang = null
+                                voiceStatusText = ""
+                                Toast.makeText(
+                                    context,
+                                    if (bn) "ভয়েস সার্ভারে সমস্যা — ইন্টারনেট চেক করুন।" else "Voice service unreachable — check internet.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                        SpeechRecognizer.ERROR_AUDIO -> {
+                            activeVoiceLang = null
+                            voiceStatusText = ""
+                            Toast.makeText(
+                                context,
+                                if (bn) "মাইক্রোফোন ব্যবহার করা যায়নি।" else "Microphone unavailable.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                        else -> scheduleRestart(500L)
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+
+            voiceStatusText = if (bn) "মাইক চালু হচ্ছে…" else "Starting microphone…"
+            runCatching { sr.startListening(recogIntent) }
+
+            onDispose {
+                disposed = true
+                voiceHandler.removeCallbacksAndMessages(null)
+                runCatching { sr.stopListening() }
+                runCatching { sr.cancel() }
+                runCatching { sr.destroy() }
             }
         }
     }
@@ -370,36 +563,52 @@ fun InputScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "বাংলায় বলুন…")
-                        }
-                        runCatching { voiceLauncher.launch(intent) }
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (bn) "বাংলা" else "BN Voice", fontSize = 12.sp)
+                if (activeVoiceLang == "bn-BD") {
+                    Button(
+                        onClick = { toggleContinuousVoice("bn-BD") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (bn) "বাংলা বন্ধ" else "Stop BN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { toggleContinuousVoice("bn-BD") },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (bn) "বাংলা" else "BN Voice", fontSize = 12.sp)
+                    }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak English…")
-                        }
-                        runCatching { voiceLauncher.launch(intent) }
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("EN", fontSize = 12.sp)
+                if (activeVoiceLang == "en-US") {
+                    Button(
+                        onClick = { toggleContinuousVoice("en-US") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (bn) "EN বন্ধ" else "Stop EN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { toggleContinuousVoice("en-US") },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("EN", fontSize = 12.sp)
+                    }
                 }
 
                 if (gyroEnabled) {
@@ -452,6 +661,54 @@ fun InputScreen(
                     Icon(Icons.Default.Screenshot, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(if (bn) "স্ক্রিনশট" else "Snip", fontSize = 12.sp)
+                }
+            }
+
+            if (activeVoiceLang != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFFDC2626).copy(alpha = 0.14f)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "● $voiceStatusText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFEF4444),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (lastVoiceHeard.isNotBlank()) lastVoiceHeard
+                                else if (bn) "কথা বললেই সরাসরি ল্যাপটপে টাইপ হবে…"
+                                else "Speak naturally — phrases go straight to PC…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                activeVoiceLang = null
+                                voiceStatusText = ""
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (bn) "বন্ধ করুন" else "Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 

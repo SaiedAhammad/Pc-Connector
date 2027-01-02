@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -20,8 +23,12 @@ public partial class MainWindow : Window
     private readonly DiscoveryServer _discovery;
     private readonly GuestShareServer _guestServer;
     private readonly ConnectorServer _server;
+    private static readonly HttpClient CameraHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly BubbleDropOverlayWindow _bubbleOverlay;
     private readonly DispatcherTimer _statsTimer;
+    private CancellationTokenSource? _camCts;
+    private int _camRotationDeg;
+    private bool _camMirrored;
     private int _activeNav = 0;
 
     public string CancelButtonLabel => Localization.Get(_store.Settings.Language, "cancel");
@@ -51,7 +58,11 @@ public partial class MainWindow : Window
 
         _server.OnConnectionApprovalRequested = HandleApprovalAsync;
         _server.OnStatusChanged = name => Dispatcher.Invoke(() => UpdateStatus(name));
-        _server.OnNoteReceived = text => Dispatcher.Invoke(() => NotesList.Items.Insert(0, text));
+        _server.OnNoteReceived = text => Dispatcher.Invoke(() =>
+        {
+            NotesList.Items.Insert(0, text);
+            TryExtractCameraUrl(text);
+        });
         _server.OnClipboardReceived = text => Dispatcher.Invoke(() =>
         {
             Clipboard.SetText(text);
@@ -155,13 +166,38 @@ public partial class MainWindow : Window
             ? "ফোন থেকে ছবি/ফাইল এলে ল্যাপটপে অটোমেটিক ওপেন হবে"
             : "Auto-open received photos/files on laptop";
 
+        FilesNotesHeading.Text = bn ? "ফাইল ও নোট" : "Files & Notes";
         DropZoneText.Text = Localization.Get(l, "drop_zone");
         SendFileBtn.Content = Localization.Get(l, "send_file");
         OpenFolderBtn.Content = Localization.Get(l, "open_folder");
+        OpenFolderMiniBtn.Content = bn ? "ফোল্ডার খুলুন" : "Open Folder";
         SendClipboardBtn.Content = Localization.Get(l, "send_clipboard");
         GuestShareBtn.Content = Localization.Get(l, "guest_share");
         FilesTitle.Text = Localization.Get(l, "files_title");
         NotesTitle.Text = Localization.Get(l, "notes_title");
+        CopyNoteBtn.Content = bn ? "কপি" : "Copy";
+        OpenNotepadBtn.Content = bn ? "নোটপ্যাডে খুলুন" : "Open in Notepad";
+        SaveNoteBtn.Content = bn ? "সেভ (.txt)" : "Save .txt";
+        ClearNotesBtn.Content = bn ? "সব মুছুন" : "Clear";
+        SendNoteBtn.Content = bn ? "পাঠান" : "Send Note";
+
+        CamPreviewTitle.Text = bn ? "ফোন ক্যামেরা লাইভ প্রিভিউ" : "Live Phone Camera Preview";
+        CamStartBtn.Content = bn ? "প্রিভিউ চালু" : "Start Preview";
+        CamStopBtn.Content = bn ? "বন্ধ" : "Stop";
+        UpdateCamTransformLabels();
+        CamOpenBrowserBtn.Content = bn ? "ব্রাউজারে খুলুন" : "Open in Browser";
+        CamPlaceholderText.Text = bn
+            ? "ফোন অ্যাপে ক্যামেরা চালু করে উপরের ‘প্রিভিউ চালু’ বাটনে চাপ দিন — এখান থেকেই অ্যাঙ্গেল ও আলো ঠিক করতে পারবেন।"
+            : "Start Phone Camera on your Android app, then click Start Preview to check angle, lighting & framing right here.";
+        if (_camCts == null)
+        {
+            CamPreviewStatusText.Text = bn ? "বন্ধ" : "Stopped";
+        }
+        LiveStreamsTitle.Text = bn ? "লাইভ ফোন স্ট্রিম" : "Live Phone Streams";
+        SendInputReadyText.Text = bn
+            ? "গেমপ্যাড ও গ্রাফিক্স ট্যাবলেট: কোনো অতিরিক্ত ড্রাইভার ছাড়াই প্রস্তুত।"
+            : "Gamepad & Graphics Tablet: Built-in zero-driver Windows SendInput ready.";
+        DriversTitle.Text = bn ? "ঐচ্ছিক ফ্রি Windows 10/11 ভার্চুয়াল ড্রাইভার" : "Optional Free Windows 10/11 Virtual Drivers";
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
         GuideBtn.Content = bn ? "ব্যবহার নির্দেশনা" : "User Guide";
         UpdateBtn.Content = bn ? "আপডেট চেক" : "Check Update";
@@ -252,6 +288,10 @@ public partial class MainWindow : Window
             StatusText.Text = $"{Localization.Get(l, "status_connected")} {deviceName}";
             HeroConnectionTitle.Text = bn ? $"সংযুক্ত: {deviceName}" : $"Connected: {deviceName}";
             DisconnectBtn.Visibility = Visibility.Visible;
+            if (string.IsNullOrWhiteSpace(CameraUrlInput.Text) && !string.IsNullOrWhiteSpace(_server.ConnectedDeviceIp))
+            {
+                CameraUrlInput.Text = $"http://{_server.ConnectedDeviceIp}:4747/video";
+            }
             // Tuck pairing/QR away cleanly into Settings when connected!
             if (_activeNav == 3)
             {
@@ -432,6 +472,329 @@ public partial class MainWindow : Window
         }
     }
 
+    private string? GetSelectedOrAllNotesText()
+    {
+        if (NotesList.SelectedItem is string selected && !string.IsNullOrWhiteSpace(selected))
+        {
+            return selected;
+        }
+        if (NotesList.Items.Count == 0) return null;
+        return string.Join(Environment.NewLine + Environment.NewLine + "---" + Environment.NewLine + Environment.NewLine,
+            NotesList.Items.Cast<object>().Select(x => x.ToString() ?? ""));
+    }
+
+    private void CopyNoteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = GetSelectedOrAllNotesText();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            Clipboard.SetText(text);
+        }
+    }
+
+    private void OpenTextInNotepad(string text)
+    {
+        try
+        {
+            string tempFile = Path.Combine(Path.GetTempPath(), $"PCConnector_Note_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
+            File.WriteAllText(tempFile, text);
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{tempFile}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "PC Connector");
+        }
+    }
+
+    private void OpenNotepadBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = GetSelectedOrAllNotesText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            bool bn = _store.Settings.Language == "bn";
+            MessageBox.Show(this, bn ? "খোলার মতো কোনো নোট নেই।" : "No notes to open yet.", "PC Connector");
+            return;
+        }
+        OpenTextInNotepad(text);
+    }
+
+    private void NotesList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (NotesList.SelectedItem is string selected && !string.IsNullOrWhiteSpace(selected))
+        {
+            OpenTextInNotepad(selected);
+        }
+    }
+
+    private void SaveNoteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = GetSelectedOrAllNotesText();
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var dlg = new SaveFileDialog
+        {
+            Filter = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
+            FileName = $"PCConnector_Notes_{DateTime.Now:yyyyMMdd}.txt"
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            File.WriteAllText(dlg.FileName, text);
+        }
+    }
+
+    private void ClearNotesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        NotesList.Items.Clear();
+    }
+
+    private async void SendNoteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string text = NoteInput.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        NoteInput.Clear();
+        NotesList.Items.Insert(0, $"[PC] {text}");
+        await _server.SendNoteToPhoneAsync(text);
+    }
+
+    private void NoteInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SendNoteBtn_Click(sender, e);
+        }
+    }
+
+    private void TransfersList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TransfersList.SelectedItem is not string entry) return;
+        string namePart = entry.Split(" — ")[0].Trim();
+        string candidate = Path.Combine(_store.Settings.ReceiveFolder, namePart);
+        try
+        {
+            if (File.Exists(candidate))
+            {
+                Process.Start(new ProcessStartInfo(candidate) { UseShellExecute = true });
+            }
+            else
+            {
+                Directory.CreateDirectory(_store.Settings.ReceiveFolder);
+                Process.Start(new ProcessStartInfo("explorer.exe", _store.Settings.ReceiveFolder) { UseShellExecute = true });
+            }
+        }
+        catch { }
+    }
+
+    private void TryExtractCameraUrl(string noteText)
+    {
+        var match = Regex.Match(noteText, @"http://[^\s]+:4747/video", RegexOptions.IgnoreCase);
+        if (match.Success)
+        {
+            CameraUrlInput.Text = match.Value;
+        }
+    }
+
+    private void UpdateCamTransformLabels()
+    {
+        bool bn = _store.Settings.Language == "bn";
+        CameraRotateTransform.Angle = _camRotationDeg;
+        CameraFlipTransform.ScaleX = _camMirrored ? -1 : 1;
+        CamRotateBtn.Content = bn ? $"↻ ৯০° ঘোরান ({_camRotationDeg}°)" : $"↻ Rotate 90° ({_camRotationDeg}°)";
+        CamFlipBtn.Content = _camMirrored
+            ? (bn ? "⇄ মিরর: চালু" : "⇄ Mirror: ON")
+            : (bn ? "⇄ মিরর / ফ্লিপ" : "⇄ Mirror / Flip");
+    }
+
+    private void CamRotateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _camRotationDeg = (_camRotationDeg + 90) % 360;
+        UpdateCamTransformLabels();
+    }
+
+    private void CamFlipBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _camMirrored = !_camMirrored;
+        UpdateCamTransformLabels();
+    }
+
+    private void CamOpenBrowserBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string raw = CameraUrlInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(raw) && !string.IsNullOrWhiteSpace(_server.ConnectedDeviceIp))
+        {
+            raw = $"http://{_server.ConnectedDeviceIp}:4747/";
+            CameraUrlInput.Text = $"http://{_server.ConnectedDeviceIp}:4747/video";
+        }
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        string pageUrl = raw.EndsWith("/video", StringComparison.OrdinalIgnoreCase)
+            ? raw[..^6] + "/"
+            : raw;
+        OpenUrl(pageUrl);
+    }
+
+    private void CamStartBtn_Click(object sender, RoutedEventArgs e)
+    {
+        bool bn = _store.Settings.Language == "bn";
+        string url = CameraUrlInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(_server.ConnectedDeviceIp))
+        {
+            url = $"http://{_server.ConnectedDeviceIp}:4747/video";
+            CameraUrlInput.Text = url;
+        }
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            MessageBox.Show(this,
+                bn
+                    ? "প্রথমে ফোনের ক্যামেরা স্ট্রিম চালু করুন অথবা এখানে http://PHONE_IP:4747/video লিখুন।"
+                    : "Start Phone Camera on Android first, or enter http://PHONE_IP:4747/video here.",
+                "PC Connector");
+            return;
+        }
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            url = "http://" + url;
+            CameraUrlInput.Text = url;
+        }
+
+        StopCameraPreview();
+        _camCts = new CancellationTokenSource();
+        var ct = _camCts.Token;
+        CamStartBtn.IsEnabled = false;
+        CamStopBtn.IsEnabled = true;
+        CamPreviewStatusText.Text = bn ? "সংযুক্ত হচ্ছে…" : "Connecting…";
+        CamPreviewStatusText.Foreground = (Brush)Application.Current.Resources["AccentBrush"];
+        _ = RunMjpegPreviewAsync(url, ct);
+    }
+
+    private void CamStopBtn_Click(object sender, RoutedEventArgs e) => StopCameraPreview();
+
+    private void StopCameraPreview()
+    {
+        var old = _camCts;
+        _camCts = null;
+        if (old != null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+        bool bn = _store.Settings.Language == "bn";
+        CamStartBtn.IsEnabled = true;
+        CamStopBtn.IsEnabled = false;
+        CamPreviewStatusText.Text = bn ? "বন্ধ" : "Stopped";
+        CamPreviewStatusText.Foreground = (Brush)Application.Current.Resources["TextMutedBrush"];
+        CameraPreviewImage.Source = null;
+        CamPlaceholderText.Visibility = Visibility.Visible;
+    }
+
+    private async Task RunMjpegPreviewAsync(string url, CancellationToken ct)
+    {
+        bool bn = _store.Settings.Language == "bn";
+        try
+        {
+            using var resp = await CameraHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp.EnsureSuccessStatusCode();
+            using var stream = await resp.Content.ReadAsStreamAsync(ct);
+
+            var readBuf = new byte[16384];
+            using var frameBuf = new MemoryStream(128 * 1024);
+            bool inFrame = false;
+            byte prev = 0;
+            bool firstFrameShown = false;
+
+            while (!ct.IsCancellationRequested)
+            {
+                int n = await stream.ReadAsync(readBuf, ct);
+                if (n <= 0) break;
+
+                for (int i = 0; i < n; i++)
+                {
+                    byte b = readBuf[i];
+                    if (!inFrame)
+                    {
+                        if (prev == 0xFF && b == 0xD8)
+                        {
+                            inFrame = true;
+                            frameBuf.SetLength(0);
+                            frameBuf.WriteByte(0xFF);
+                            frameBuf.WriteByte(0xD8);
+                        }
+                    }
+                    else
+                    {
+                        if (frameBuf.Length < 8 * 1024 * 1024)
+                        {
+                            frameBuf.WriteByte(b);
+                        }
+                        else
+                        {
+                            // Guard against malformed stream runaway
+                            inFrame = false;
+                            frameBuf.SetLength(0);
+                            prev = b;
+                            continue;
+                        }
+
+                        if (prev == 0xFF && b == 0xD9)
+                        {
+                            byte[] jpegBytes = frameBuf.ToArray();
+                            inFrame = false;
+                            frameBuf.SetLength(0);
+
+                            try
+                            {
+                                using var ms = new MemoryStream(jpegBytes, writable: false);
+                                var bmp = new BitmapImage();
+                                bmp.BeginInit();
+                                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                                bmp.StreamSource = ms;
+                                bmp.EndInit();
+                                bmp.Freeze();
+
+                                _ = Dispatcher.BeginInvoke(() =>
+                                {
+                                    if (ct.IsCancellationRequested) return;
+                                    CameraPreviewImage.Source = bmp;
+                                    if (!firstFrameShown)
+                                    {
+                                        firstFrameShown = true;
+                                        CamPlaceholderText.Visibility = Visibility.Collapsed;
+                                        CamPreviewStatusText.Text = bn ? "লাইভ ●" : "Live ●";
+                                        CamPreviewStatusText.Foreground = (Brush)Application.Current.Resources["SuccessBrush"];
+                                    }
+                                });
+                            }
+                            catch { }
+                        }
+                    }
+                    prev = b;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                StopCameraPreview();
+                CamPreviewStatusText.Text = bn ? $"সংযুক্ত হয়নি: {ex.Message}" : $"Disconnected: {ex.Message}";
+                CamPreviewStatusText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+            });
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                StopCameraPreview();
+            }
+        });
+    }
+
     private void GuestShareBtn_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog();
@@ -518,6 +881,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        StopCameraPreview();
         _statsTimer.Stop();
         _bubbleOverlay.Close();
         _discovery.Dispose();

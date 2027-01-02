@@ -44,6 +44,7 @@ public sealed class ConnectorServer : IDisposable
 
     public string CurrentPin { get; private set; } = GeneratePin();
     public string ConnectedDeviceName { get; private set; } = "";
+    public string ConnectedDeviceIp { get; private set; } = "";
     public bool IsClientAuthenticated => _authenticated && _activeStream != null;
     public bool IsAudioStreaming => _audioStreamer.IsRunning;
     public bool IsScreenStreaming => _screenStreamer.IsRunning;
@@ -290,6 +291,7 @@ public sealed class ConnectorServer : IDisposable
                             _activeClient = client;
                             _activeStream = ssl;
                             ConnectedDeviceName = deviceName;
+                            ConnectedDeviceIp = remoteIp == "unknown" ? "" : remoteIp;
 
                             await WriteJsonLockedAsync(ssl, Protocol.TypeConnectDecision, new
                             {
@@ -674,6 +676,7 @@ public sealed class ConnectorServer : IDisposable
                 _activeStream = null;
                 _activeClient = null;
                 ConnectedDeviceName = "";
+                ConnectedDeviceIp = "";
                 OnStatusChanged?.Invoke("");
             }
             ssl?.Dispose();
@@ -887,6 +890,7 @@ public sealed class ConnectorServer : IDisposable
         _failedPairAttempts = 0;
         _pairCooldownUntilUtc = DateTime.MinValue;
         ConnectedDeviceName = "";
+        ConnectedDeviceIp = "";
 
         _screenStreamer.Stop();
         _audioStreamer.Stop();
