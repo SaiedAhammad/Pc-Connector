@@ -84,7 +84,7 @@ object AppGuides {
                 "৩. এজন্য ল্যাপটপের BIOS/UEFI এবং Network Adapter-এ Wake-on-LAN (Magic Packet) চালু থাকতে হবে।",
                 "৪. কানেক্ট থাকা অবস্থায় Remote Power Controls থেকে ‘ফিঙ্গারপ্রিন্ট Wake’ (স্লিপিং স্ক্রিন জাগাতে) ও ‘লক করুন’ ব্যবহার করা যাবে।",
                 "৫. স্লিপ থেকে সরাসরি ডেস্কটপ খুলতে: Windows Settings → Accounts → Sign-in options → ‘If you've been away, when should Windows require you to sign in again?’ → Never করে দিন।",
-                "৬. পাসওয়ার্ড/PIN রেখেও Win+L লক স্ক্রিন ফোন ফিঙ্গারপ্রিন্ট দিয়ে খুলতে চাইলে ল্যাপটপে আলাদাভাবে PC Bio Unlock বা Remote Fingerprint Unlock ইনস্টল করুন (Windows নিরাপত্তার কারণে সাধারণ অ্যাপ Win+L খুলতে পারে না)।",
+                "৬. কানেক্ট থাকা অবস্থায় ‘Win+L আনলক’ চালু করতে Windows PC Connector-এ একবার **Win+L ফিঙ্গারপ্রিন্ট আনলক সেটআপ** সক্রিয় করুন।",
                 "৭. অ্যাকাউন্ট ব্লক হলে কেউ নিজে থেকে খুলতে পারবে না — ব্লক স্ক্রিনে থাকা লিংকে অ্যাডমিনের সাথে যোগাযোগ করুন।"
             ),
             stepsEn = listOf(
@@ -93,7 +93,7 @@ object AppGuides {
                 "3. Enable Wake-on-LAN (Magic Packet) in your laptop's BIOS/UEFI and Network Adapter properties.",
                 "4. While connected, use 'Fingerprint Wake' (wake screen) and 'Lock PC' inside Remote Power Controls.",
                 "5. To open straight to desktop after sleep: Windows Settings → Accounts → Sign-in options → set 'If you've been away...' to Never.",
-                "6. To unlock a password/PIN Win+L screen using your phone fingerprint, install a tested Credential Provider app such as PC Bio Unlock or Remote Fingerprint Unlock alongside PC Connector.",
+                "6. For Win+L password/PIN unlock via phone fingerprint, enable the built-in Win+L Fingerprint Unlock setup inside PC Connector on Windows.",
                 "7. If your app access is blocked, contact the admin via the links shown on the blocked screen."
             )
         ),

@@ -526,7 +526,16 @@ public sealed class ConnectorServer : IDisposable
                         using var doc = frame.Value.AsJson();
                         string action = doc.RootElement.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
                         bool confirmed = doc.RootElement.TryGetProperty("confirmed", out var c) && c.GetBoolean();
-                        SystemControl.ExecutePowerAction(action, confirmed);
+                        string normAction = action.Trim().ToLowerInvariant();
+                        if (confirmed && normAction is "unlock" or "wake_unlock")
+                        {
+                            SystemControl.ExecutePowerAction("wake", true);
+                            UnlockCredentialManager.Instance.TriggerUnlock();
+                        }
+                        else
+                        {
+                            SystemControl.ExecutePowerAction(action, confirmed);
+                        }
                         break;
                     }
 
@@ -620,8 +629,11 @@ public sealed class ConnectorServer : IDisposable
                         using var doc = frame.Value.AsJson();
                         bool enabled = doc.RootElement.TryGetProperty("enabled", out var en) && en.GetBoolean();
                         bool mutePc = !doc.RootElement.TryGetProperty("mutePc", out var mp) || mp.GetBoolean();
+                        int sampleRate = doc.RootElement.TryGetProperty("sampleRate", out var sr)
+                            ? sr.GetInt32()
+                            : AudioStreamer.DefaultSampleRate;
                         if (enabled)
-                            _audioStreamer.Start(mutePc);
+                            _audioStreamer.Start(mutePc, sampleRate);
                         else
                             _audioStreamer.Stop();
                         OnToolsStateChanged?.Invoke();
@@ -1019,8 +1031,8 @@ public sealed class ConnectorServer : IDisposable
     {
         var ssl = _activeStream;
         if (!_authenticated || ssl == null || pcmBytes.Length == 0) return;
-        // Drop frame if write lock is busy >40ms so audio never builds a multi-second backlog
-        if (!await _writeLock.WaitAsync(40)) return;
+        // Drop frame if write lock is busy >20ms so audio stays strictly real-time with minimal latency
+        if (!await _writeLock.WaitAsync(20)) return;
         try
         {
             await Protocol.WriteFrameAsync(ssl, Protocol.TypeAudioPcm, pcmBytes, CancellationToken.None);

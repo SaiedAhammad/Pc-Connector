@@ -625,11 +625,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 audioStreaming = enabled,
-                audioError = if (enabled) "" else it.audioError,
+                audioError = "",
                 bluetoothAudioActive = bt
             )
         }
         client.setAudioStreaming(enabled, mutePc = _state.value.mutePcWhileStreaming)
+        if (enabled && client.audioLastError.isNotBlank()) {
+            _state.update { it.copy(audioError = client.audioLastError) }
+        }
     }
 
     fun setMutePcWhileStreaming(mute: Boolean) {

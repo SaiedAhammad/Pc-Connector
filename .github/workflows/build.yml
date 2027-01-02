@@ -230,6 +230,17 @@ jobs:
           Copy-Item $dll.FullName "windows/publish/softcam.dll" -Force
           Write-Host "Bundled PC Connector Camera DLL from $($dll.FullName) -> windows/publish/softcam.dll"
 
+      - name: Build & bundle built-in Windows Credential Provider (PCConnectorCredProv.dll)
+        shell: pwsh
+        run: |
+          msbuild "windows/PCConnectorCredProv/PCConnectorCredProv.vcxproj" /t:Build /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
+          $credDll = "windows/PCConnectorCredProv/bin/x64/Release/PCConnectorCredProv.dll"
+          if (-not (Test-Path $credDll)) {
+            throw "PCConnectorCredProv.dll was not produced by MSBuild"
+          }
+          Copy-Item $credDll "windows/publish/PCConnectorCredProv.dll" -Force
+          Write-Host "Bundled built-in Win+L Credential Provider -> windows/publish/PCConnectorCredProv.dll"
+
       - name: Install Inno Setup (if missing)
         shell: pwsh
         run: |

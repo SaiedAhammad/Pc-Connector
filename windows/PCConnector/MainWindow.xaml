@@ -627,6 +627,77 @@
                         </Border>
                     </Grid>
 
+                    <!-- Built-in Win+L Fingerprint Unlock Card (Native PCConnectorCredProv.dll, zero third-party apps) -->
+                    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                            BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,16,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="UnlockTitleText" Grid.Column="0"
+                                           Text="Win+L Fingerprint Unlock (Built-in)"
+                                           FontSize="15.5" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="UnlockStatusBadge" Grid.Column="2"
+                                           Text="Disabled" FontSize="12" FontWeight="Bold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextMutedBrush}"/>
+                            </Grid>
+
+                            <TextBlock x:Name="UnlockDescText" TextWrapping="Wrap" Margin="0,0,0,10"
+                                       FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                       Text="Unlock your locked Windows screen (Win+L / Sleep) directly with your paired phone's fingerprint using PC Connector's own built-in Credential Provider (DPAPI encrypted, strict ACL pipe). Your normal Windows Password/PIN tile always remains available."/>
+
+                            <CheckBox x:Name="UnlockToggleCheck" IsChecked="True"
+                                      Checked="UnlockToggleCheck_Changed" Unchecked="UnlockToggleCheck_Changed"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" Margin="0,0,0,12">
+                                <TextBlock x:Name="UnlockToggleText" TextWrapping="Wrap"
+                                           Text="Allow phone fingerprint to unlock Windows (instant ON / OFF)"/>
+                            </CheckBox>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="UnlockUserLabel" Text="Windows Username" FontSize="11.5"
+                                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="UnlockUserInput" Padding="8,6" FontSize="12.5"
+                                             Background="{DynamicResource SurfaceAltBrush}"
+                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                             BorderBrush="{DynamicResource BorderBrushTheme}"
+                                             CaretBrush="{DynamicResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock x:Name="UnlockPassLabel" Text="Windows Password (DPAPI Encrypted)" FontSize="11.5"
+                                               Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                    <PasswordBox x:Name="UnlockPassInput" Padding="8,6" FontSize="12.5"
+                                                 Background="{DynamicResource SurfaceAltBrush}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel>
+                                <Button x:Name="EnableUnlockBtn" Content="Enable Win+L Unlock" Click="EnableUnlockBtn_Click"
+                                        Padding="14,8" Margin="0,0,8,4" FontWeight="SemiBold"
+                                        Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentTextBrush}" BorderThickness="0"/>
+                                <Button x:Name="DisableUnlockBtn" Content="Disable &amp; Remove" Click="DisableUnlockBtn_Click"
+                                        Padding="14,8" Margin="0,0,0,4" FontWeight="SemiBold"
+                                        Background="Transparent" Foreground="{DynamicResource DangerBrush}"
+                                        BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1"/>
+                            </WrapPanel>
+
+                            <TextBlock x:Name="UnlockNoteText" Text="" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SuccessBrush}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Creator Attribution Card (Circular Photo + Dua Request + Copyright) -->
                     <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}"
                             BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,16,0,0">

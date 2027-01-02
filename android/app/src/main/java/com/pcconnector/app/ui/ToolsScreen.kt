@@ -131,6 +131,9 @@ fun ToolsScreen(
 
     var gyroSteering by remember { mutableStateOf(false) }
     var audioPacketCount by remember { mutableLongStateOf(0L) }
+    var audioRoute by remember { mutableStateOf(client.audioRoute) }
+    var phoneMediaMuted by remember { mutableStateOf(client.isPhoneMediaVolumeZero()) }
+    var localAudioError by remember { mutableStateOf(client.audioLastError) }
     var bindings by remember { mutableStateOf(store.getGamepadBindings()) }
     var showMapper by remember { mutableStateOf(false) }
 
@@ -139,7 +142,10 @@ fun ToolsScreen(
             when (selectedTool) {
                 "audio" -> {
                     audioPacketCount = client.audioFramesReceived
-                    delay(500)
+                    audioRoute = client.audioRoute
+                    phoneMediaMuted = client.isPhoneMediaVolumeZero()
+                    localAudioError = client.audioLastError
+                    delay(400)
                 }
                 "camera", "mic" -> {
                     camFrames = camMicStreamer.videoFramesSent
@@ -438,31 +444,44 @@ fun ToolsScreen(
                                 Switch(checked = state.mutePcWhileStreaming, onCheckedChange = onMutePcChange)
                             }
 
-                            if (state.bluetoothAudioActive) {
+                            val activeRouteText = when (audioRoute) {
+                                "bluetooth" -> if (bn) "আউটপুট: ব্লুটুথ হেডফোন / স্পিকার (অটো)" else "Output: Bluetooth headset / speaker (auto)"
+                                "wired" -> if (bn) "আউটপুট: তারযুক্ত / USB হেডফোন" else "Output: Wired / USB headset"
+                                else -> if (bn) "আউটপুট: ফোনের নিজস্ব স্পিকার" else "Output: Phone built-in speaker"
+                            }
+                            Text(
+                                text = activeRouteText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (audioRoute == "bluetooth") Color(0xFF0EA5E9) else Color(0xFF10B981),
+                                fontWeight = FontWeight.SemiBold
+                            )
+
+                            if (state.audioStreaming && phoneMediaMuted) {
                                 Text(
-                                    text = if (bn) "ব্লুটুথ হেডফোন যুক্ত — সাউন্ড সরাসরি সেখানে যাচ্ছে" else "Bluetooth audio connected — routing automatically",
+                                    text = if (bn) "ফোনের মিডিয়া ভলিউম 0 — সাউন্ড শুনতে ফোনের ভলিউম বাড়ান!" else "Phone media volume is 0 — press volume up to hear audio!",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF0EA5E9),
+                                    color = Color(0xFFF59E0B),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
 
                             if (state.audioStreaming) {
                                 Text(
-                                    text = if (bn) "লাইভ অডিও প্যাক: $audioPacketCount" else "Live audio packets: $audioPacketCount",
+                                    text = if (bn) "লাইভ অডিও প্যাক (48kHz লো-লেটেন্সি): $audioPacketCount" else "Live audio packets (48kHz low-latency): $audioPacketCount",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (audioPacketCount > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
 
-                            if (state.audioError.isNotBlank()) {
+                            val shownAudioError = localAudioError.ifBlank { state.audioError }
+                            if (shownAudioError.isNotBlank()) {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = state.audioError,
+                                        text = shownAudioError,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.padding(10.dp)

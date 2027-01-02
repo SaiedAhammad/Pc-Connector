@@ -47,7 +47,11 @@ Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\softcam.dll"""; Flags: r
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{sys}\PCConnectorCredProv.dll"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{sys}\PCConnectorCredProv.dll'))
 Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\softcam.dll"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{app}\softcam.dll'))
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Discovery (UDP 45820)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector TLS (TCP 45821)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Guest Share (TCP 45823)"""; Flags: runhidden waituntilterminated
+
+[UninstallDelete]
+Type: files; Name: "{commonappdata}\PCConnector\unlock.dat"

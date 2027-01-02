@@ -170,6 +170,11 @@ public partial class MainWindow : Window
         _statsTimer.Start();
         UpdateStatsDisplay();
 
+        UnlockUserInput.Text = Environment.UserName;
+        UnlockToggleCheck.IsChecked = _store.Settings.AllowRemoteUnlock;
+        UnlockCredentialManager.Instance.SetRuntimeEnabled(_store.Settings.AllowRemoteUnlock);
+        RefreshUnlockUi();
+
         _discovery.Start();
         _guestServer.Start();
         _server.Start();
@@ -301,6 +306,7 @@ public partial class MainWindow : Window
             _ => bn ? "নীল" : "Blue"
         };
 
+        RefreshUnlockUi();
         RefreshPairedDevices();
         UpdateStatus(_server.ConnectedDeviceName);
         SelectNav(_activeNav);
@@ -437,6 +443,101 @@ public partial class MainWindow : Window
         _store.SetPassword(PasswordInput.Password);
         PasswordInput.Clear();
         MessageBox.Show(this, _store.HasPassword ? "Password enabled." : "Password cleared.", "PC Connector");
+    }
+
+    private void RefreshUnlockUi()
+    {
+        bool bn = _store.Settings.Language == "bn";
+        bool installed = UnlockCredentialManager.Instance.IsCredProvRegistered && UnlockCredentialManager.Instance.HasSavedCredentials;
+        bool active = UnlockCredentialManager.Instance.IsEnabled;
+
+        UnlockTitleText.Text = bn
+            ? "Win+L ফিঙ্গারপ্রিন্ট আনলক (বিল্ট-ইন)"
+            : "Win+L Fingerprint Unlock (Built-in)";
+        UnlockDescText.Text = bn
+            ? "PC Connector-এর নিজস্ব বিল্ট-ইন Credential Provider দিয়ে ফোনের ফিঙ্গারপ্রিন্টে Win+L / Sleep আনলক করুন। একবার সেটআপ করলে উপরে এক ক্লিকেই যেকোনো সময় ON বা OFF করতে পারবেন — পাসওয়ার্ড বারবার দিতে হবে না।"
+            : "Unlock your locked Windows screen (Win+L / Sleep) with your phone's fingerprint using PC Connector's own built-in Credential Provider. Once set up, switch it ON or OFF anytime in 1 click without re-entering your password.";
+        UnlockToggleText.Text = bn
+            ? "ফোনের ফিঙ্গারপ্রিন্ট দিয়ে Windows আনলক চালু রাখুন (তাৎক্ষণিক ON / OFF)"
+            : "Allow phone fingerprint to unlock Windows (instant ON / OFF)";
+        UnlockToggleCheck.IsEnabled = installed;
+        UnlockUserLabel.Text = bn ? "Windows ইউজারনেম" : "Windows Username";
+        UnlockPassLabel.Text = bn ? "Windows পাসওয়ার্ড (DPAPI এনক্রিপ্টেড)" : "Windows Password (DPAPI Encrypted)";
+        EnableUnlockBtn.Content = installed
+            ? (bn ? "পাসওয়ার্ড আপডেট" : "Update Password")
+            : (bn ? "Win+L আনলক চালু করুন" : "Enable Win+L Unlock");
+        DisableUnlockBtn.Content = bn ? "স্থায়ীভাবে মুছুন" : "Remove Completely";
+        DisableUnlockBtn.IsEnabled = UnlockCredentialManager.Instance.IsCredProvRegistered || UnlockCredentialManager.Instance.HasSavedCredentials;
+
+        if (active)
+        {
+            UnlockStatusBadge.Text = bn ? "চালু আছে ●" : "Enabled ●";
+            UnlockStatusBadge.Foreground = (Brush)Application.Current.Resources["SuccessBrush"];
+        }
+        else if (installed)
+        {
+            UnlockStatusBadge.Text = bn ? "সাময়িকভাবে বন্ধ (OFF)" : "Paused (OFF)";
+            UnlockStatusBadge.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+        }
+        else
+        {
+            UnlockStatusBadge.Text = bn ? "সেটআপ করা নেই" : "Not Set Up";
+            UnlockStatusBadge.Foreground = (Brush)Application.Current.Resources["TextMutedBrush"];
+        }
+    }
+
+    private void UnlockToggleCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_store == null) return;
+        bool on = UnlockToggleCheck.IsChecked == true;
+        _store.Settings.AllowRemoteUnlock = on;
+        _store.Save();
+        UnlockCredentialManager.Instance.SetRuntimeEnabled(on);
+        RefreshUnlockUi();
+    }
+
+    private void EnableUnlockBtn_Click(object sender, RoutedEventArgs e)
+    {
+        bool bn = _store.Settings.Language == "bn";
+        string user = UnlockUserInput.Text.Trim();
+        string pass = UnlockPassInput.Password;
+
+        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(pass))
+        {
+            UnlockNoteText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+            UnlockNoteText.Text = bn
+                ? "অনুগ্রহ করে Windows ইউজারনেম ও পাসওয়ার্ড দিন (PIN নয়, আসল অ্যাকাউন্ট পাসওয়ার্ড)।"
+                : "Please enter your Windows username and password (account password, not PIN).";
+            return;
+        }
+
+        var (ok, message) = UnlockCredentialManager.Instance.InstallAndEnable(user, pass);
+        UnlockPassInput.Clear();
+        if (ok)
+        {
+            _store.Settings.AllowRemoteUnlock = true;
+            _store.Save();
+            UnlockToggleCheck.IsChecked = true;
+        }
+
+        UnlockNoteText.Foreground = ok
+            ? (Brush)Application.Current.Resources["SuccessBrush"]
+            : (Brush)Application.Current.Resources["DangerBrush"];
+        UnlockNoteText.Text = message;
+        RefreshUnlockUi();
+    }
+
+    private void DisableUnlockBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var (ok, message) = UnlockCredentialManager.Instance.DisableAndUninstall();
+        UnlockPassInput.Clear();
+        _store.Settings.AllowRemoteUnlock = true;
+        _store.Save();
+        UnlockNoteText.Foreground = ok
+            ? (Brush)Application.Current.Resources["SuccessBrush"]
+            : (Brush)Application.Current.Resources["DangerBrush"];
+        UnlockNoteText.Text = message;
+        RefreshUnlockUi();
     }
 
     private void LangBtn_Click(object sender, RoutedEventArgs e)
@@ -1283,5 +1384,6 @@ public partial class MainWindow : Window
         _discovery.Dispose();
         _guestServer.Dispose();
         _server.Dispose();
+        UnlockCredentialManager.Instance.Dispose();
     }
 }

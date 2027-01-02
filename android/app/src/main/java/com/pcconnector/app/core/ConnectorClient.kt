@@ -611,17 +611,27 @@ class ConnectorClient(
     }
 
     fun isBluetoothAudioConnected(): Boolean = audioPlayer.isBluetoothConnected()
+    fun isPhoneMediaVolumeZero(): Boolean = audioPlayer.isMediaVolumeZero()
+    val audioRoute: String get() = audioPlayer.currentOutputRoute()
+    val audioLastError: String get() = audioPlayer.lastError
     val audioFramesReceived: Long get() = audioPlayer.framesPlayed
 
     fun setAudioStreaming(enabled: Boolean, mutePc: Boolean = true) {
         if (!isAuthenticated) return
-        if (enabled) audioPlayer.start() else audioPlayer.stop()
+        if (enabled) {
+            if (!audioPlayer.isPlaying) {
+                audioPlayer.start()
+            }
+        } else {
+            audioPlayer.stop()
+        }
         scope.launch {
             sendSafeJson(
                 Protocol.TYPE_AUDIO_CONTROL,
                 JSONObject().apply {
                     put("enabled", enabled)
                     put("mutePc", mutePc)
+                    put("sampleRate", AudioPlayerEngine.SAMPLE_RATE)
                 }
             )
         }

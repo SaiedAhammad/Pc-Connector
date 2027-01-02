@@ -5,14 +5,14 @@ using NAudio.Wave;
 namespace PCConnector.Core;
 
 /// <summary>
-/// Low-latency Windows 10/11 WASAPI loopback audio streamer (zero extra drivers).
-/// Uses a bounded DropOldest channel + 40ms framing so audio never builds up a
-/// backlog or plays stale sound after stopping.
+/// Ultra-low-latency Windows 10/11 WASAPI loopback audio streamer (zero extra drivers).
+/// Streams native 48kHz mono 16-bit PCM in 20ms frames (1920 bytes) with a strict
+/// DropOldest channel (capacity 1) so audio stays live and never builds lag.
 /// </summary>
 public sealed class AudioStreamer : IDisposable
 {
-    private const int TargetSampleRate = 24000;
-    private const int TargetChunkBytes = 1920; // 40ms of 24kHz mono 16-bit PCM (960 samples * 2)
+    public const int DefaultSampleRate = 48000;
+    private const int FrameDurationMs = 20;
     private static readonly Guid IeeeFloatSubFormat = new("00000003-0000-0010-8000-00805f9b34fb");
 
     private readonly Func<byte[], Task> _sendPcmAsync;
@@ -21,9 +21,11 @@ public sealed class AudioStreamer : IDisposable
     private Channel<byte[]>? _channel;
     private CancellationTokenSource? _cts;
     private Task? _senderTask;
-    private readonly List<byte> _accum = new(TargetChunkBytes * 2);
+    private readonly List<byte> _accum = new(8192);
     private readonly object _accumLock = new();
 
+    private int _targetSampleRate = DefaultSampleRate;
+    private int _targetChunkBytes = DefaultSampleRate / (1000 / FrameDurationMs) * 2; // 1920 bytes for 20ms @ 48kHz
     private bool _didMutePc;
     private bool _originalMuteState;
     private bool _muteRequested;
@@ -31,6 +33,7 @@ public sealed class AudioStreamer : IDisposable
     private volatile bool _running;
 
     public bool IsRunning => _running;
+    public int ActiveSampleRate => _targetSampleRate;
     public string LastError { get; private set; } = "";
 
     public AudioStreamer(Func<byte[], Task> sendPcmAsync)
@@ -38,16 +41,27 @@ public sealed class AudioStreamer : IDisposable
         _sendPcmAsync = sendPcmAsync;
     }
 
-    public bool Start(bool mutePcSpeakers = false)
+    public bool Start(bool mutePcSpeakers = false, int sampleRate = DefaultSampleRate)
     {
+        int normalizedRate = sampleRate is 24000 or 44100 or 48000 ? sampleRate : DefaultSampleRate;
         if (_running)
         {
-            ApplyMutePreference(mutePcSpeakers);
-            return true;
+            if (_targetSampleRate != normalizedRate)
+            {
+                Stop();
+            }
+            else
+            {
+                ApplyMutePreference(mutePcSpeakers);
+                return true;
+            }
         }
+
         LastError = "";
         _silentFramesWhileMuted = 0;
         _muteRequested = mutePcSpeakers;
+        _targetSampleRate = normalizedRate;
+        _targetChunkBytes = Math.Max(640, (_targetSampleRate * FrameDurationMs / 1000) * 2);
 
         try
         {
@@ -58,11 +72,11 @@ public sealed class AudioStreamer : IDisposable
             var capture = new WasapiLoopbackCapture(device);
             var srcFormat = capture.WaveFormat;
             int channels = Math.Max(srcFormat.Channels, 1);
-            int srcRate = Math.Max(srcFormat.SampleRate, TargetSampleRate);
+            int srcRate = Math.Max(srcFormat.SampleRate, 8000);
             bool isFloat = IsFloatFormat(srcFormat);
 
-            // Strict capacity=2 DropOldest channel keeps PC->phone audio real-time (~80ms max)
-            var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(2)
+            // Capacity=1 DropOldest guarantees minimum latency (~20ms framing + zero backlog)
+            var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1)
             {
                 SingleReader = true,
                 SingleWriter = false,
@@ -96,13 +110,17 @@ public sealed class AudioStreamer : IDisposable
 
             lock (_accumLock) { _accum.Clear(); }
 
+            int chunkBytes = _targetChunkBytes;
+            int targetRate = _targetSampleRate;
+
             capture.DataAvailable += (_, args) =>
             {
                 if (!_running || args.BytesRecorded <= 0) return;
-                byte[] pcm = ConvertToPcm16Mono24k(
+                byte[] pcm = ConvertToPcm16Mono(
                     args.Buffer,
                     args.BytesRecorded,
                     srcRate,
+                    targetRate,
                     channels,
                     isFloat,
                     srcFormat.BitsPerSample,
@@ -119,7 +137,7 @@ public sealed class AudioStreamer : IDisposable
                 if (_didMutePc && isSilent && meterActive)
                 {
                     _silentFramesWhileMuted++;
-                    if (_silentFramesWhileMuted > 120)
+                    if (_silentFramesWhileMuted > 180)
                     {
                         LastError = "Mute PC চালু থাকায় আপনার অডিও ড্রাইভার লুপব্যাক মিউট করে দিচ্ছে — চাইলে ফোনের ‘Mute PC’ সুইচটি অফ করে দেখুন।";
                     }
@@ -136,16 +154,16 @@ public sealed class AudioStreamer : IDisposable
                 lock (_accumLock)
                 {
                     _accum.AddRange(pcm);
-                    // Prevent accumulator from ever holding >120ms of stale audio
-                    if (_accum.Count > TargetChunkBytes * 3)
+                    // Hard cap at 2 frames (40ms) so stale audio can never accumulate
+                    if (_accum.Count > chunkBytes * 2)
                     {
-                        _accum.RemoveRange(0, _accum.Count - TargetChunkBytes * 2);
+                        _accum.RemoveRange(0, _accum.Count - chunkBytes);
                     }
-                    while (_accum.Count >= TargetChunkBytes && _running)
+                    while (_accum.Count >= chunkBytes && _running)
                     {
-                        byte[] chunk = new byte[TargetChunkBytes];
-                        _accum.CopyTo(0, chunk, 0, TargetChunkBytes);
-                        _accum.RemoveRange(0, TargetChunkBytes);
+                        byte[] chunk = new byte[chunkBytes];
+                        _accum.CopyTo(0, chunk, 0, chunkBytes);
+                        _accum.RemoveRange(0, chunkBytes);
                         channel.Writer.TryWrite(chunk);
                     }
                 }
@@ -250,10 +268,35 @@ public sealed class AudioStreamer : IDisposable
         _senderTask = null;
     }
 
-    private static byte[] ConvertToPcm16Mono24k(
+    private static double ReadMonoSample(byte[] buffer, int bytesRecorded, int frameIndex, int channels, int bytesPerSample, int frameBytes, bool isFloat)
+    {
+        int baseOffset = frameIndex * frameBytes;
+        double sum = 0;
+        for (int c = 0; c < channels; c++)
+        {
+            int off = baseOffset + c * bytesPerSample;
+            if (isFloat && off + 4 <= bytesRecorded)
+            {
+                sum += BitConverter.ToSingle(buffer, off);
+            }
+            else if (bytesPerSample == 3 && off + 3 <= bytesRecorded)
+            {
+                int val = (buffer[off + 2] << 24) | (buffer[off + 1] << 16) | (buffer[off] << 8);
+                sum += val / 2147483648.0;
+            }
+            else if (bytesPerSample == 2 && off + 2 <= bytesRecorded)
+            {
+                sum += BitConverter.ToInt16(buffer, off) / 32768.0;
+            }
+        }
+        return sum / channels;
+    }
+
+    private static byte[] ConvertToPcm16Mono(
         byte[] buffer,
         int bytesRecorded,
         int srcRate,
+        int targetRate,
         int channels,
         bool isFloat,
         int bitsPerSample,
@@ -266,36 +309,39 @@ public sealed class AudioStreamer : IDisposable
         int totalFrames = bytesRecorded / frameBytes;
         if (totalFrames <= 0) return Array.Empty<byte>();
 
-        double step = srcRate / (double)TargetSampleRate;
+        double peak = 0;
+
+        // Fast native path (zero resampling when Windows is already 48kHz)
+        if (srcRate == targetRate)
+        {
+            byte[] direct = new byte[totalFrames * 2];
+            for (int i = 0; i < totalFrames; i++)
+            {
+                double mono = Math.Clamp(ReadMonoSample(buffer, bytesRecorded, i, channels, bytesPerSample, frameBytes, isFloat), -1.0, 1.0);
+                double abs = Math.Abs(mono);
+                if (abs > peak) peak = abs;
+                short sample = (short)(mono * 32767.0);
+                direct[i * 2] = (byte)(sample & 0xFF);
+                direct[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+            }
+            isSilent = peak < 0.001;
+            return direct;
+        }
+
+        // Linear interpolation resampling for clean quality (e.g. 44.1kHz -> 48kHz)
+        double step = srcRate / (double)targetRate;
         int outFrames = Math.Max(1, (int)(totalFrames / step));
         byte[] output = new byte[outFrames * 2];
-        double peak = 0;
 
         for (int i = 0; i < outFrames; i++)
         {
-            int srcFrame = Math.Min((int)(i * step), totalFrames - 1);
-            int baseOffset = srcFrame * frameBytes;
-            double sum = 0;
-
-            for (int c = 0; c < channels; c++)
-            {
-                int off = baseOffset + c * bytesPerSample;
-                if (isFloat && off + 4 <= bytesRecorded)
-                {
-                    sum += BitConverter.ToSingle(buffer, off);
-                }
-                else if (bytesPerSample == 3 && off + 3 <= bytesRecorded)
-                {
-                    int val = (buffer[off + 2] << 24) | (buffer[off + 1] << 16) | (buffer[off] << 8);
-                    sum += val / 2147483648.0;
-                }
-                else if (bytesPerSample == 2 && off + 2 <= bytesRecorded)
-                {
-                    sum += BitConverter.ToInt16(buffer, off) / 32768.0;
-                }
-            }
-
-            double mono = Math.Clamp(sum / channels, -1.0, 1.0);
+            double pos = i * step;
+            int idx0 = Math.Min((int)pos, totalFrames - 1);
+            int idx1 = Math.Min(idx0 + 1, totalFrames - 1);
+            double frac = pos - idx0;
+            double s0 = ReadMonoSample(buffer, bytesRecorded, idx0, channels, bytesPerSample, frameBytes, isFloat);
+            double s1 = ReadMonoSample(buffer, bytesRecorded, idx1, channels, bytesPerSample, frameBytes, isFloat);
+            double mono = Math.Clamp(s0 + (s1 - s0) * frac, -1.0, 1.0);
             double abs = Math.Abs(mono);
             if (abs > peak) peak = abs;
             short sample = (short)(mono * 32767.0);

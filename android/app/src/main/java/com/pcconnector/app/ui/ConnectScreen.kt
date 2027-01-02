@@ -710,10 +710,10 @@ fun ConnectScreen(
                                     BiometricHelper.authenticate(
                                         context = context,
                                         title = if (bn) "ফিঙ্গারপ্রিন্ট যাচাই" else "Fingerprint Verification",
-                                        subtitle = if (bn) "ল্যাপটপ স্ক্রিন জাগাতে ফিঙ্গারপ্রিন্ট দিন" else "Touch sensor to wake laptop screen",
+                                        subtitle = if (bn) "ল্যাপটপ স্ক্রিন জাগাতে ও Win+L আনলক করতে ফিঙ্গারপ্রিন্ট দিন" else "Touch sensor to wake & unlock laptop",
                                         onSuccess = {
-                                            onPowerConfirmed("wake")
-                                            bioStatus = if (bn) "ল্যাপটপ স্ক্রিন জাগানো হয়েছে ✓" else "Laptop display woken ✓"
+                                            onPowerConfirmed("wake_unlock")
+                                            bioStatus = if (bn) "Wake ও আনলক সিগন্যাল পাঠানো হয়েছে ✓" else "Wake & unlock signal sent ✓"
                                         },
                                         onError = { bioStatus = it }
                                     )
@@ -724,7 +724,7 @@ fun ConnectScreen(
                         ) {
                             Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (bn) "ফিঙ্গারপ্রিন্ট Wake" else "Fingerprint Wake", fontSize = 11.5.sp)
+                            Text(if (bn) "ফিঙ্গারপ্রিন্ট Wake / Unlock" else "Wake / Unlock", fontSize = 11.5.sp)
                         }
                         OutlinedButton(
                             onClick = {

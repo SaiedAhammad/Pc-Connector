@@ -23,6 +23,7 @@ public sealed class AppSettings
     public string ReceiveFolder { get; set; } = "";
     public bool AutoAcceptPairedPhones { get; set; } = true;
     public bool AutoOpenReceivedFiles { get; set; } = true;
+    public bool AllowRemoteUnlock { get; set; } = true;
     public List<PairedDevice> PairedDevices { get; set; } = new();
 }
 
