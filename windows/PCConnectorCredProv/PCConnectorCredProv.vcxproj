@@ -51,6 +51,7 @@
     <ClInclude Include="CredProv.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="guid.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="helpers.cpp" />
     <ClCompile Include="CredProv.cpp" />

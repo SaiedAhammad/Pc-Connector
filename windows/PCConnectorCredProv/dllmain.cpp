@@ -29,7 +29,7 @@ public:
     {
         if (!ppv) return E_INVALIDARG;
         *ppv = nullptr;
-        if (riid == IID_IUnknown || riid == IID_IClassFactory)
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IClassFactory))
         {
             *ppv = static_cast<IClassFactory*>(this);
             AddRef();

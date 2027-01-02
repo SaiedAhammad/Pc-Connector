@@ -117,7 +117,7 @@ IFACEMETHODIMP CPCConnectorCredential::QueryInterface(REFIID riid, void** ppv)
 {
     if (!ppv) return E_INVALIDARG;
     *ppv = nullptr;
-    if (riid == IID_IUnknown || riid == IID_ICredentialProviderCredential)
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(ICredentialProviderCredential))
     {
         *ppv = static_cast<ICredentialProviderCredential*>(this);
         AddRef();
@@ -368,7 +368,7 @@ IFACEMETHODIMP CPCConnectorProvider::QueryInterface(REFIID riid, void** ppv)
 {
     if (!ppv) return E_INVALIDARG;
     *ppv = nullptr;
-    if (riid == IID_IUnknown || riid == IID_ICredentialProvider)
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(ICredentialProvider))
     {
         *ppv = static_cast<ICredentialProvider*>(this);
         AddRef();
