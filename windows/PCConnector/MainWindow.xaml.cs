@@ -100,16 +100,38 @@ public partial class MainWindow : Window
             NotesList.Items.Insert(0, $"[Clipboard] {text}");
         });
         _server.OnFileTransferUpdated = (_, name, _, detail) =>
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
             {
-                TransfersList.Items.Insert(0, $"{name} — {detail}");
+                if (!detail.StartsWith("Sending to phone…", StringComparison.OrdinalIgnoreCase) ||
+                    detail.EndsWith("0%", StringComparison.Ordinal) ||
+                    detail.Equals("Sending to phone…", StringComparison.OrdinalIgnoreCase))
+                {
+                    TransfersList.Items.Insert(0, $"{name} — {detail}");
+                }
+                else if (TransfersList.Items.Count > 0 && TransfersList.Items[0] is string top && top.StartsWith(name + " —", StringComparison.Ordinal))
+                {
+                    TransfersList.Items[0] = $"{name} — {detail}";
+                }
+
                 if (detail.StartsWith("Sending to phone", StringComparison.OrdinalIgnoreCase))
                 {
-                    _bubbleOverlay.ShowSendingToast(name, done: false, _store.Settings.Language);
+                    var pctText = detail.Split(' ').LastOrDefault()?.TrimEnd('%') ?? "";
+                    if (int.TryParse(pctText, out int pct))
+                    {
+                        _bubbleOverlay.UpdateSendingProgress(name, pct, _store.Settings.Language);
+                    }
+                    else
+                    {
+                        _bubbleOverlay.ShowSendingToast(name, done: false, _store.Settings.Language);
+                    }
                 }
                 else if (detail.StartsWith("Sent to phone", StringComparison.OrdinalIgnoreCase))
                 {
                     _bubbleOverlay.ShowSendingToast(name, done: true, _store.Settings.Language);
+                }
+                else if (detail.StartsWith("Error:", StringComparison.OrdinalIgnoreCase))
+                {
+                    _bubbleOverlay.ShowSendingErrorToast(name, detail.Substring(6).Trim(), _store.Settings.Language);
                 }
             });
         _server.OnFileReceivedComplete = (fileName, fullPath) => Dispatcher.Invoke(() =>

@@ -142,7 +142,9 @@ class ConnectorClient(
         val pendingKey: String,
         val destinationLabel: String,
         val digest: MessageDigest,
-        var receivedBytes: Long = 0L
+        var receivedBytes: Long = 0L,
+        var lastUiUpdateMs: Long = 0L,
+        var lastUiPercent: Int = -1
     )
 
     private val gamepadPending = AtomicReference<JSONObject?>(null)
@@ -1025,26 +1027,57 @@ class ConnectorClient(
 
     private fun handleIncomingChunk(chunk: Protocol.FileChunk) {
         val file = incomingFiles[chunk.transferId] ?: return
-        file.outStream.write(chunk.data)
-        file.digest.update(chunk.data)
-        file.receivedBytes += chunk.data.size
+        try {
+            file.outStream.write(chunk.data)
+            file.digest.update(chunk.data)
+            file.receivedBytes += chunk.data.size
+        } catch (e: Exception) {
+            incomingFiles.remove(chunk.transferId)
+            runCatching { file.outStream.close() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && file.mediaUri != null) {
+                runCatching { context.contentResolver.delete(file.mediaUri, null, null) }
+            }
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(file.id, file.fileName, file.size, "receive", 0f, "error", e.message.orEmpty())
+                )
+            )
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = file.id,
+                    fileName = file.fileName,
+                    progress = 0f,
+                    done = true,
+                    error = true,
+                    destination = e.message.orEmpty()
+                )
+            )
+            return
+        }
+
         val progress = if (file.size > 0) {
             (file.receivedBytes.toFloat() / file.size.toFloat()).coerceIn(0f, 1f)
         } else 1f
-        onEvent(
-            ConnectionEvent.TransferUpdated(
-                TransferItem(file.id, file.fileName, file.size, "receive", progress, "active")
+        val percent = (progress * 100f).toInt()
+        val now = System.currentTimeMillis()
+        if (percent >= file.lastUiPercent + 2 || now - file.lastUiUpdateMs >= 120L || progress >= 1f) {
+            file.lastUiPercent = percent
+            file.lastUiUpdateMs = now
+            onEvent(
+                ConnectionEvent.TransferUpdated(
+                    TransferItem(file.id, file.fileName, file.size, "receive", progress, "active")
+                )
             )
-        )
-        onEvent(
-            ConnectionEvent.IncomingFileBubble(
-                id = file.id,
-                fileName = file.fileName,
-                progress = progress,
-                done = false,
-                destination = file.destinationLabel
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = file.id,
+                    fileName = file.fileName,
+                    progress = progress,
+                    done = false,
+                    destination = file.destinationLabel
+                )
             )
-        )
+        }
     }
 
     private fun handleIncomingComplete(json: JSONObject) {
@@ -1208,7 +1241,7 @@ class ConnectorClient(
         val folderName = "PC Connector"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val target = when {
+            val primaryTarget = when {
                 isImage -> MediaTarget(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     "${Environment.DIRECTORY_PICTURES}/$folderName",
@@ -1228,17 +1261,39 @@ class ConnectorClient(
                     "Downloads/$folderName"
                 )
             }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, target.relPath)
-                put(target.pendingKey, 1)
+            val downloadsFallback = MediaTarget(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${Environment.DIRECTORY_DOWNLOADS}/$folderName",
+                MediaStore.Downloads.IS_PENDING,
+                "Downloads/$folderName"
+            )
+
+            // Some Android devices reject .mkv/.avi in MediaStore.Video — auto-fallback to Downloads safely!
+            val candidates = if (primaryTarget.uri == downloadsFallback.uri) {
+                listOf(primaryTarget to mimeType)
+            } else {
+                listOf(primaryTarget to mimeType, downloadsFallback to "application/octet-stream")
             }
-            val uri = context.contentResolver.insert(target.uri, values)
-                ?: throw IOException("Failed to create MediaStore entry")
-            val os = context.contentResolver.openOutputStream(uri)
-                ?: throw IOException("Failed to open output stream")
-            return IncomingDestination(os, uri, null, target.pendingKey, target.label)
+
+            var lastErr: Exception? = null
+            for ((target, tryMime) in candidates) {
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, tryMime)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, target.relPath)
+                        put(target.pendingKey, 1)
+                    }
+                    val uri = context.contentResolver.insert(target.uri, values)
+                        ?: throw IOException("Failed to create MediaStore entry")
+                    val os = context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Failed to open output stream")
+                    return IncomingDestination(os, uri, null, target.pendingKey, target.label)
+                } catch (e: Exception) {
+                    lastErr = e
+                }
+            }
+            throw lastErr ?: IOException("Failed to create MediaStore entry")
         } else {
             val (baseDir, label) = when {
                 isImage -> Pair(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Gallery (Pictures/$folderName)")

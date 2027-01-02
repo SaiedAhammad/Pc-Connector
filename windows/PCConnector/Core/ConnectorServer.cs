@@ -41,6 +41,7 @@ public sealed class ConnectorServer : IDisposable
     private DateTime _pairCooldownUntilUtc = DateTime.MinValue;
 
     private readonly ConcurrentDictionary<string, IncomingFileMeta> _incomingFiles = new();
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _offerAcks = new();
 
     public string CurrentPin { get; private set; } = GeneratePin();
     public string ConnectedDeviceName { get; private set; } = "";
@@ -425,6 +426,19 @@ public sealed class ConnectorServer : IDisposable
                     case Protocol.TypeFileOffer:
                         await HandleFileOfferAsync(ssl, frame.Value, ct);
                         break;
+
+                    case Protocol.TypeFileOfferAck:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        string id = r.TryGetProperty("transferId", out var pi) ? pi.GetString() ?? "" : "";
+                        bool accepted = !r.TryGetProperty("accepted", out var pa) || pa.GetBoolean();
+                        if (_offerAcks.TryRemove(id, out var tcs))
+                        {
+                            tcs.TrySetResult(accepted);
+                        }
+                        break;
+                    }
 
                     case Protocol.TypeFileChunk:
                         HandleFileChunk(frame.Value.Payload);
@@ -822,17 +836,13 @@ public sealed class ConnectorServer : IDisposable
 
         var fi = new FileInfo(filePath);
         string transferId = Guid.NewGuid().ToString();
-        OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Sending to phone…");
+        OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Sending to phone… 0%");
+
+        var ackTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _offerAcks[transferId] = ackTcs;
 
         try
         {
-            string sha;
-            await using (var hashStream = File.OpenRead(filePath))
-            {
-                byte[] hash = await SHA256.HashDataAsync(hashStream);
-                sha = Convert.ToHexString(hash).ToLowerInvariant();
-            }
-
             string mimeType = GetMimeType(filePath);
             await WriteJsonLockedAsync(ssl, Protocol.TypeFileOffer, new
             {
@@ -840,18 +850,49 @@ public sealed class ConnectorServer : IDisposable
                 fileName = fi.Name,
                 size = fi.Length,
                 mimeType,
-                sha256 = sha,
+                sha256 = "",
                 origin = "pc_send"
             }, CancellationToken.None);
 
-            await using var fs = File.OpenRead(filePath);
+            // Wait briefly for phone to create MediaStore/gallery destination (prevents blasting chunks when rejected)
+            using var ackTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var reg = ackTimeoutCts.Token.Register(() => ackTcs.TrySetResult(false));
+            bool accepted = await ackTcs.Task;
+            if (!accepted)
+            {
+                OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Error: Phone did not accept file");
+                return;
+            }
+
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using var fs = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                bufferSize: 131072,
+                useAsync: true);
+
             var buffer = new byte[Protocol.FileChunkSize];
             long offset = 0;
+            int lastPercent = 0;
+            long lastNotifyTick = Environment.TickCount64;
+            int chunkCounter = 0;
+
             while (true)
             {
+                if (!_authenticated || _activeStream != ssl)
+                {
+                    OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Error: Connection lost during transfer");
+                    return;
+                }
+
                 int read = await fs.ReadAsync(buffer);
                 if (read <= 0) break;
+
+                hasher.AppendData(buffer, 0, read);
                 var chunk = Protocol.BuildFileChunkPayload(transferId, offset, buffer, read);
+
                 await _writeLock.WaitAsync();
                 try
                 {
@@ -861,15 +902,37 @@ public sealed class ConnectorServer : IDisposable
                 {
                     _writeLock.Release();
                 }
+
                 offset += read;
+                chunkCounter++;
+
+                int pct = fi.Length > 0 ? (int)Math.Clamp(offset * 100L / fi.Length, 0, 99) : 99;
+                long now = Environment.TickCount64;
+                if (pct >= lastPercent + 2 || now - lastNotifyTick >= 180)
+                {
+                    lastPercent = pct;
+                    lastNotifyTick = now;
+                    OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, $"Sending to phone… {pct}%");
+                }
+
+                // Periodically yield so ping/control frames never starve during large videos
+                if (chunkCounter % 8 == 0)
+                {
+                    await Task.Yield();
+                }
             }
 
+            string sha = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
             await WriteJsonLockedAsync(ssl, Protocol.TypeFileComplete, new { transferId, sha256 = sha, ok = true }, CancellationToken.None);
             OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, "Sent to phone");
         }
         catch (Exception ex)
         {
             OnFileTransferUpdated?.Invoke(transferId, fi.Name, fi.Length, $"Error: {ex.Message}");
+        }
+        finally
+        {
+            _offerAcks.TryRemove(transferId, out _);
         }
     }
 
@@ -911,6 +974,11 @@ public sealed class ConnectorServer : IDisposable
         _screenStreamer.Stop();
         _audioStreamer.Stop();
         GamepadMapper.ReleaseAll();
+        foreach (var kv in _offerAcks)
+        {
+            if (_offerAcks.TryRemove(kv.Key, out var tcs))
+                tcs.TrySetResult(false);
+        }
 
         // Notify phone cleanly so it can immediately reconnect later without stale socket state
         if (oldStream != null)

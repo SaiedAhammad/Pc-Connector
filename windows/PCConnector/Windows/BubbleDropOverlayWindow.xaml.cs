@@ -147,6 +147,53 @@ public partial class BubbleDropOverlayWindow : Window
         }
     }
 
+    public void UpdateSendingProgress(string fileName, int percent, string lang)
+    {
+        PositionOnRightEdge();
+        BeginAnimation(OpacityProperty, null);
+        if (!IsVisible) Show();
+
+        int pct = Math.Clamp(percent, 0, 99);
+        HeaderText.Text = lang == "bn" ? "ফোনে পাঠানো হচ্ছে…" : "Sending to Phone…";
+        FileNameText.Text = fileName;
+        DropProgress.Value = pct;
+        DropProgress.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
+        HintText.Text = $"{pct}%";
+        RippleRing.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9938BDF8"));
+        RippleRing.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#260EA5E9"));
+        Opacity = 1.0;
+    }
+
+    public void ShowSendingErrorToast(string fileName, string error, string lang)
+    {
+        PositionOnRightEdge();
+        BeginAnimation(OpacityProperty, null);
+        if (!IsVisible) Show();
+
+        HeaderText.Text = lang == "bn" ? "পাঠানো যায়নি ✕" : "Send Failed ✕";
+        FileNameText.Text = fileName;
+        DropProgress.Value = 100;
+        DropProgress.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EF4444"));
+        HintText.Text = string.IsNullOrWhiteSpace(error)
+            ? (lang == "bn" ? "আবার চেষ্টা করুন" : "Please try again")
+            : error;
+        RippleRing.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#AAEF4444"));
+        RippleRing.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#30EF4444"));
+        Opacity = 1.0;
+
+        var fade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(450))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(2600),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Hide();
+        };
+        BeginAnimation(OpacityProperty, fade);
+    }
+
     public void PlayCommitAndHide()
     {
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
