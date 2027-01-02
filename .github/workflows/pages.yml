@@ -39,6 +39,9 @@ jobs:
           if [ -f download/creator_saied_ahammad.jpg ]; then
             cp download/creator_saied_ahammad.jpg _site/creator_saied_ahammad.jpg
           fi
+          if [ -f download/admin.html ]; then
+            cp download/admin.html _site/admin.html
+          fi
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -93,6 +93,7 @@ fun FilesScreen(
     state: MainUiState,
     onPickFiles: () -> Unit,
     onRemoveStaged: (String) -> Unit,
+    onClearAllStaged: () -> Unit,
     onSendFileNow: (StagedFile) -> Unit,
     onBubblePreview: (StagedFile, String, Float) -> Unit,
     onBubbleCommit: (StagedFile) -> Unit,
@@ -163,10 +164,17 @@ fun FilesScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                        Button(onClick = onPickFiles) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.add_file))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onPickFiles) {
+                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.add_file))
+                            }
+                            if (state.stagedFiles.isNotEmpty()) {
+                                OutlinedButton(onClick = onClearAllStaged) {
+                                    Text(if (bn) "সব মুছুন" else "Clear All")
+                                }
+                            }
                         }
                     }
                 }
@@ -599,15 +607,36 @@ private fun BubbleDropCard(
                         color = if (readyToSend) EmeraldGreen else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!isDragging && !isFocused) {
+                if (!isDragging && !isFocused && !file.isSending) {
                     IconButton(onClick = onRemove) {
                         Icon(Icons.Default.Close, contentDescription = "Remove")
                     }
                 }
             }
             if (!isDragging && !isFocused) {
-                OutlinedButton(onClick = onSendNow) {
-                    Text(stringResource(R.string.send_now))
+                if (file.isSending) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (bn) "পাঠানো হচ্ছে… ${(file.sendProgress * 100).roundToInt()}%"
+                            else "Sending… ${(file.sendProgress * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldGreen
+                        )
+                        LinearProgressIndicator(
+                            progress = { file.sendProgress.coerceIn(0.02f, 1f) },
+                            color = EmeraldBright,
+                            trackColor = EmeraldGreen.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                } else {
+                    OutlinedButton(onClick = onSendNow) {
+                        Text(stringResource(R.string.send_now))
+                    }
                 }
             }
         }

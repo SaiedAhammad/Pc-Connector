@@ -179,6 +179,25 @@ class SecurityStore(context: Context) {
         prefs.edit().putString("custom_shortcuts", arr.toString()).apply()
     }
 
+    fun getGamepadBindings(): Map<String, String> {
+        val defaults = DEFAULT_GAMEPAD_BINDINGS.toMutableMap()
+        val raw = prefs.getString("gamepad_bindings_v1", null) ?: return defaults
+        return runCatching {
+            val obj = JSONObject(raw)
+            obj.keys().forEach { key ->
+                val v = obj.optString(key).trim().uppercase()
+                if (v.isNotBlank()) defaults[key] = v
+            }
+            defaults
+        }.getOrDefault(defaults)
+    }
+
+    fun saveGamepadBindings(map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v.trim().uppercase()) }
+        prefs.edit().putString("gamepad_bindings_v1", obj.toString()).commit()
+    }
+
     private fun persistTrustedPcs(list: List<TrustedPc>) {
         val arr = JSONArray()
         for (pc in list) {
@@ -195,5 +214,70 @@ class SecurityStore(context: Context) {
             )
         }
         prefs.edit().putString("trusted_pcs", arr.toString()).apply()
+    }
+
+    companion object {
+        val DEFAULT_GAMEPAD_BINDINGS: Map<String, String> = mapOf(
+            "stick_up" to "W",
+            "stick_down" to "S",
+            "stick_left" to "A",
+            "stick_right" to "D",
+            "up" to "W",
+            "down" to "S",
+            "left" to "A",
+            "right" to "D",
+            "a" to "SPACE",
+            "b" to "ESC",
+            "x" to "E",
+            "y" to "R",
+            "l1" to "SHIFT",
+            "r1" to "CTRL",
+            "l2" to "MOUSE_RIGHT",
+            "r2" to "MOUSE_LEFT",
+            "start" to "ENTER",
+            "select" to "TAB"
+        )
+
+        val FPS_GAMEPAD_BINDINGS: Map<String, String> = mapOf(
+            "stick_up" to "W",
+            "stick_down" to "S",
+            "stick_left" to "A",
+            "stick_right" to "D",
+            "up" to "1",
+            "down" to "3",
+            "left" to "Q",
+            "right" to "E",
+            "a" to "SPACE",
+            "b" to "C",
+            "x" to "R",
+            "y" to "F",
+            "l1" to "SHIFT",
+            "r1" to "G",
+            "l2" to "MOUSE_RIGHT",
+            "r2" to "MOUSE_LEFT",
+            "start" to "ESC",
+            "select" to "TAB"
+        )
+
+        val RACING_GAMEPAD_BINDINGS: Map<String, String> = mapOf(
+            "stick_up" to "UP",
+            "stick_down" to "DOWN",
+            "stick_left" to "LEFT",
+            "stick_right" to "RIGHT",
+            "up" to "UP",
+            "down" to "DOWN",
+            "left" to "LEFT",
+            "right" to "RIGHT",
+            "a" to "SPACE",
+            "b" to "S",
+            "x" to "SHIFT",
+            "y" to "R",
+            "l1" to "C",
+            "r1" to "N",
+            "l2" to "DOWN",
+            "r2" to "UP",
+            "start" to "ENTER",
+            "select" to "ESC"
+        )
     }
 }

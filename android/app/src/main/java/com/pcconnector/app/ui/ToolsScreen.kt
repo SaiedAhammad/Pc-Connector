@@ -16,6 +16,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,15 +76,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pcconnector.app.R
 import com.pcconnector.app.core.ConnectorClient
 import com.pcconnector.app.core.PhoneCameraMicStreamer
+import com.pcconnector.app.core.SecurityStore
 import kotlinx.coroutines.delay
 
 @Composable
 fun ToolsScreen(
     state: MainUiState,
     client: ConnectorClient,
+    store: SecurityStore,
     camMicStreamer: PhoneCameraMicStreamer,
     selectedTool: String?,
     onSelectTool: (String?) -> Unit,
@@ -115,20 +122,38 @@ fun ToolsScreen(
     var micRunning by remember { mutableStateOf(camMicStreamer.isMicRunning) }
     var frontCamera by remember { mutableStateOf(camMicStreamer.useFrontCamera) }
     var camMicError by remember { mutableStateOf(camMicStreamer.lastError) }
-    var gyroSteering by remember { mutableStateOf(false) }
-    var audioPacketCount by remember { mutableStateOf(0L) }
+    var camFrames by remember { mutableLongStateOf(0L) }
+    var micChunks by remember { mutableLongStateOf(0L) }
+    var camViewers by remember { mutableStateOf(0) }
+    var micListeners by remember { mutableStateOf(0) }
 
-    LaunchedEffect(state.phase, selectedTool, state.audioStreaming) {
-        if (selectedTool == "audio" && state.audioStreaming) {
-            while (selectedTool == "audio" && state.audioStreaming) {
-                audioPacketCount = client.audioFramesReceived
-                delay(500)
-            }
-        }
-        if (selectedTool == "stats") {
-            while (state.phase == ConnectionPhase.AUTHENTICATED && selectedTool == "stats") {
-                onRefreshStats()
-                delay(2500)
+    var gyroSteering by remember { mutableStateOf(false) }
+    var audioPacketCount by remember { mutableLongStateOf(0L) }
+    var bindings by remember { mutableStateOf(store.getGamepadBindings()) }
+    var showMapper by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.phase, selectedTool, state.audioStreaming, cameraRunning, micRunning) {
+        while (state.phase == ConnectionPhase.AUTHENTICATED) {
+            when (selectedTool) {
+                "audio" -> {
+                    audioPacketCount = client.audioFramesReceived
+                    delay(500)
+                }
+                "camera", "mic" -> {
+                    camFrames = camMicStreamer.videoFramesSent
+                    micChunks = camMicStreamer.audioChunksSent
+                    camViewers = camMicStreamer.videoViewerCount
+                    micListeners = camMicStreamer.audioListenerCount
+                    cameraRunning = camMicStreamer.isCameraRunning
+                    micRunning = camMicStreamer.isMicRunning
+                    if (camMicStreamer.lastError.isNotBlank()) camMicError = camMicStreamer.lastError
+                    delay(600)
+                }
+                "stats" -> {
+                    onRefreshStats()
+                    delay(2500)
+                }
+                else -> break
             }
         }
     }
@@ -142,7 +167,7 @@ fun ToolsScreen(
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     val tilt = (-event.values[0] / 6.0f).coerceIn(-1f, 1f)
-                    client.sendGamepadState(lx = tilt.toDouble())
+                    client.sendGamepadState(lx = tilt.toDouble(), bindings = bindings)
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -152,7 +177,7 @@ fun ToolsScreen(
             }
             onDispose {
                 sm.unregisterListener(listener)
-                client.sendGamepadState()
+                client.sendGamepadState(bindings = bindings)
             }
         }
     }
@@ -177,7 +202,7 @@ fun ToolsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (selectedTool == null) {
-            // COMPACT 3x2 APP-ICON GRID (tap any icon to open that tool)
+            // COMPACT 3x2 APP-ICON GRID (exact 6 tools: PC Sound, Camera & Mic, Mic Only, Screen, Gamepad, PC Stats)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolGridTile(
                     title = if (bn) "PC সাউন্ড" else "PC Sound",
@@ -224,7 +249,10 @@ fun ToolsScreen(
                     accent = Color(0xFFF59E0B),
                     active = false,
                     modifier = Modifier.weight(1f),
-                    onClick = { onSelectTool("gamepad") }
+                    onClick = {
+                        bindings = store.getGamepadBindings()
+                        onSelectTool("gamepad")
+                    }
                 )
                 ToolGridTile(
                     title = if (bn) "PC তথ্য" else "PC Stats",
@@ -237,7 +265,6 @@ fun ToolsScreen(
                 )
             }
         } else {
-            // Back bar inside the chosen tool
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -357,9 +384,9 @@ fun ToolsScreen(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = if (bn) {
-                                    "Zoom / Google Meet / OBS ক্লাসের জন্য আপনার ফোনের ক্যামেরা ও মাইক্রোফোন (বা ব্লুটুথ মাইক) ওয়াই-ফাইয়ে ল্যাপটপে ব্যবহার করুন।"
+                                    "ফোনের নিজস্ব ক্যামেরা ও মাইক্রোফোন সরাসরি ল্যাপটপের ব্রাউজার, OBS Studio, VLC, Zoom বা Google Meet-এ ব্যবহার করুন।"
                                 } else {
-                                    "Use your phone camera & mic (or Bluetooth headset mic) wirelessly in OBS Studio, VLC, Browser, Zoom, or Google Meet."
+                                    "Stream your phone camera & microphone wirelessly to your laptop browser, OBS Studio, VLC, Zoom, or Google Meet."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -379,7 +406,12 @@ fun ToolsScreen(
                                                 micRunning = camMicStreamer.isMicRunning
                                                 camMicError = camMicStreamer.lastError
                                                 if (ok) {
-                                                    client.sendNote("[Phone Camera & Mic Live]\nVideo: ${camMicStreamer.videoUrl}\nAudio: ${camMicStreamer.audioUrl}")
+                                                    client.sendNote(
+                                                        "[Phone Camera & Mic Live]\n" +
+                                                            "Browser Preview: ${camMicStreamer.previewPageUrl}\n" +
+                                                            "OBS/VLC Video: ${camMicStreamer.videoUrl}\n" +
+                                                            "Mic Audio: ${camMicStreamer.audioUrl}"
+                                                    )
                                                 }
                                             }
                                         }
@@ -407,24 +439,62 @@ fun ToolsScreen(
                             }
 
                             if (cameraRunning) {
+                                Text(
+                                    text = if (bn) {
+                                        "লাইভ স্ট্যাটাস: ফ্রেম $camFrames · দর্শক $camViewers · মাইক প্যাক $micChunks (${camMicStreamer.micSourceLabel})"
+                                    } else {
+                                        "Live: $camFrames frames · $camViewers viewers · $micChunks mic chunks (${camMicStreamer.micSourceLabel})"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (camFrames > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
+                                )
+
                                 StreamUrlBox(
-                                    label = if (bn) "ভিডিও লিংক (Browser / OBS Virtual Cam):" else "Video URL (Browser / OBS Virtual Cam):",
+                                    label = if (bn) "১) ব্রাউজারে লাইভ দেখার লিংক (Chrome/Edge):" else "1) Browser Live Preview URL:",
+                                    url = camMicStreamer.previewPageUrl,
+                                    onCopy = { copyUrl("Preview URL", camMicStreamer.previewPageUrl) }
+                                )
+                                StreamUrlBox(
+                                    label = if (bn) "২) OBS / VLC ভিডিও লিংক:" else "2) OBS / VLC Video URL:",
                                     url = camMicStreamer.videoUrl,
                                     onCopy = { copyUrl("Video URL", camMicStreamer.videoUrl) }
                                 )
                                 StreamUrlBox(
-                                    label = if (bn) "মাইক অডিও লিংক (VLC / OBS / VB-Cable):" else "Audio URL (VLC / OBS / VB-Cable):",
+                                    label = if (bn) "৩) মাইক অডিও লিংক:" else "3) Mic Audio URL:",
                                     url = camMicStreamer.audioUrl,
                                     onCopy = { copyUrl("Audio URL", camMicStreamer.audioUrl) }
                                 )
+                            }
+
+                            // Crystal clear Zoom / Meet device name explanation
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF0EA5E9).copy(alpha = 0.12f))
+                                    .border(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (bn) "Zoom / Meet-এ কী নামে দেখাবে?" else "Device names in Zoom / Google Meet:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0EA5E9)
+                                )
                                 Text(
                                     text = if (bn) {
-                                        "টিপস: ল্যাপটপের নোট বক্সে লিংক দুটি চলে গেছে! OBS-এ Browser/Media Source হিসেবে বসিয়ে Virtual Camera চালু করলেই Zoom/Meet-এ দেখাবে।"
+                                        "• ক্যামেরা: OBS Studio-তে Browser Source হিসেবে লিংকটি বসিয়ে Start Virtual Camera চাপুন → Zoom-এ নাম উঠবে \"OBS Virtual Camera\"।\n" +
+                                            "• মাইক্রোফোন: VB-Cable ইনস্টল করে অডিও লিংকটি চালালে Zoom-এ নাম উঠবে \"CABLE Output (VB-Audio Virtual Cable)\"।\n" +
+                                            "• পরীক্ষা: ল্যাপটপের ব্রাউজারে উপরের ১ নম্বর লিংক খুললেই সাথে সাথে লাইভ ভিডিও দেখা যাবে!"
                                     } else {
-                                        "Tip: Both URLs were sent to your PC Notes. Add the video URL as a Browser/Media Source in OBS and click Start Virtual Camera for Zoom/Meet."
+                                        "• Camera: Add the video URL in OBS Studio → click Start Virtual Camera → select \"OBS Virtual Camera\" in Zoom/Meet.\n" +
+                                            "• Mic: Route the audio URL via VB-Cable → select \"CABLE Output (VB-Audio Virtual Cable)\" in Zoom/Meet.\n" +
+                                            "• Quick test: Open URL #1 in Chrome/Edge on your laptop to view the live feed immediately!"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF10B981)
+                                    lineHeight = 16.sp
                                 )
                             }
 
@@ -445,7 +515,7 @@ fun ToolsScreen(
                                 text = if (bn) {
                                     "ব্লুটুথ হেডসেট যুক্ত থাকলে তার মাইক, নাহলে ফোনের নিজস্ব মাইক্রোফোন সরাসরি ল্যাপটপে স্ট্রিম হবে।"
                                 } else {
-                                    "Automatically routes Bluetooth headset mic when connected, otherwise uses the phone microphone."
+                                    "Automatically uses Bluetooth headset mic when connected, otherwise uses the phone microphone."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -472,8 +542,18 @@ fun ToolsScreen(
                             }
 
                             if (micRunning) {
+                                Text(
+                                    text = if (bn) {
+                                        "চালু আছে: প্যাক $micChunks · শ্রোতা $micListeners · উৎস: ${camMicStreamer.micSourceLabel}"
+                                    } else {
+                                        "Active: $micChunks chunks · $micListeners listeners · Source: ${camMicStreamer.micSourceLabel}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (micChunks > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 StreamUrlBox(
-                                    label = if (bn) "মাইক অডিও লিংক:" else "Microphone Stream URL:",
+                                    label = if (bn) "মাইক অডিও লিংক (Zoom/Meet-এ VB-Cable এর নাম: CABLE Output):" else "Microphone Stream URL (Zoom/Meet: CABLE Output via VB-Cable):",
                                     url = camMicStreamer.audioUrl,
                                     onCopy = { copyUrl("Mic URL", camMicStreamer.audioUrl) }
                                 )
@@ -580,8 +660,8 @@ fun ToolsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (bn) "গেম কন্ট্রোলার" else "Game Controller",
-                                    fontWeight = FontWeight.Bold
+                                    text = if (bn) "প্রো গেম কন্ট্রোলার" else "Pro Game Controller",
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (bn) "জাইরো" else "Gyro", style = MaterialTheme.typography.labelSmall)
@@ -590,42 +670,92 @@ fun ToolsScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = { onEnterFullscreen("gamepad") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (bn) "ফুলস্ক্রিন কন্ট্রোলার খুলুন (আড়াআড়ি)" else "Open Fullscreen Controller (Landscape)")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onEnterFullscreen("gamepad") },
+                                    modifier = Modifier.weight(1.3f)
+                                ) {
+                                    Text(if (bn) "ফুলস্ক্রিন কন্ট্রোলার" else "Fullscreen Pad", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { showMapper = true },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (bn) "বাটন সেট" else "Key Map", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            // Shoulder/Trigger hold buttons (L2/R2 default to Mouse Right / Left!)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                HoldPortraitPadButton("L2", bindingShortLabel(bindings["l2"] ?: ""), Color(0xFF06B6D4), Modifier.weight(1f)) { pressed ->
+                                    if (pressed) vibrateShort(context)
+                                    client.sendGamepadState(l2 = pressed, bindings = bindings)
+                                }
+                                HoldPortraitPadButton("L1", bindingShortLabel(bindings["l1"] ?: ""), Color(0xFF38BDF8), Modifier.weight(1f)) { pressed ->
+                                    if (pressed) vibrateShort(context)
+                                    client.sendGamepadState(l1 = pressed, bindings = bindings)
+                                }
+                                HoldPortraitPadButton("R1", bindingShortLabel(bindings["r1"] ?: ""), Color(0xFF38BDF8), Modifier.weight(1f)) { pressed ->
+                                    if (pressed) vibrateShort(context)
+                                    client.sendGamepadState(r1 = pressed, bindings = bindings)
+                                }
+                                HoldPortraitPadButton("R2", bindingShortLabel(bindings["r2"] ?: ""), Color(0xFFF43F5E), Modifier.weight(1f)) { pressed ->
+                                    if (pressed) vibrateShort(context)
+                                    client.sendGamepadState(r2 = pressed, bindings = bindings)
+                                }
                             }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    PadKeyButton("▲") { client.sendGamepadState(up = true); vibrateShort(context) }
+                                    HoldPortraitPadButton("▲", bindingShortLabel(bindings["up"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
+                                        if (it) vibrateShort(context); client.sendGamepadState(up = it, bindings = bindings)
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        PadKeyButton("◀") { client.sendGamepadState(left = true); vibrateShort(context) }
-                                        PadKeyButton("▼") { client.sendGamepadState(down = true); vibrateShort(context) }
-                                        PadKeyButton("▶") { client.sendGamepadState(right = true); vibrateShort(context) }
+                                        HoldPortraitPadButton("◀", bindingShortLabel(bindings["left"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(left = it, bindings = bindings)
+                                        }
+                                        HoldPortraitPadButton("▼", bindingShortLabel(bindings["down"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(down = it, bindings = bindings)
+                                        }
+                                        HoldPortraitPadButton("▶", bindingShortLabel(bindings["right"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(right = it, bindings = bindings)
+                                        }
                                     }
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        PadKeyButton("Y") { client.sendGamepadState(y = true); vibrateShort(context) }
-                                        PadKeyButton("X") { client.sendGamepadState(x = true); vibrateShort(context) }
+                                        HoldPortraitPadButton("Y", bindingShortLabel(bindings["y"] ?: ""), Color(0xFFF59E0B), Modifier.width(56.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(y = it, bindings = bindings)
+                                        }
+                                        HoldPortraitPadButton("X", bindingShortLabel(bindings["x"] ?: ""), Color(0xFF38BDF8), Modifier.width(56.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(x = it, bindings = bindings)
+                                        }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        PadKeyButton("A") { client.sendGamepadState(a = true); vibrateShort(context) }
-                                        PadKeyButton("B") { client.sendGamepadState(b = true); vibrateShort(context) }
+                                        HoldPortraitPadButton("A", bindingShortLabel(bindings["a"] ?: ""), Color(0xFF22C55E), Modifier.width(56.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(a = it, bindings = bindings)
+                                        }
+                                        HoldPortraitPadButton("B", bindingShortLabel(bindings["b"] ?: ""), Color(0xFFEF4444), Modifier.width(56.dp)) {
+                                            if (it) vibrateShort(context); client.sendGamepadState(b = it, bindings = bindings)
+                                        }
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = { client.sendGamepadState(select = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Tab") }
-                                OutlinedButton(onClick = { client.sendGamepadState(l1 = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Shift") }
-                                OutlinedButton(onClick = { client.sendGamepadState(start = true); client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text("Enter") }
-                                OutlinedButton(onClick = { client.sendGamepadState() }, modifier = Modifier.weight(1f)) { Text(if (bn) "রিলিজ" else "Reset") }
-                            }
+                            Text(
+                                text = if (bn) {
+                                    "টিপস: \"বাটন সেট\" থেকে যেকোনো বাটনে কিবোর্ড কী বা মাউসের লেফট/রাইট ক্লিক বসাতে পারবেন!"
+                                } else {
+                                    "Tip: Tap \"Key Map\" to bind any button to a keyboard key or Mouse Left/Right click!"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -664,6 +794,20 @@ fun ToolsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showMapper) {
+        GamepadMappingDialog(
+            bn = bn,
+            bindings = bindings,
+            onSave = { updated ->
+                bindings = updated
+                store.saveGamepadBindings(updated)
+                showMapper = false
+                client.sendGamepadState(bindings = updated)
+            },
+            onDismiss = { showMapper = false }
+        )
     }
 }
 
@@ -776,18 +920,57 @@ private fun StatMiniBox(label: String, value: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun PadKeyButton(label: String, onPress: () -> Unit) {
+private fun HoldPortraitPadButton(
+    label: String,
+    subLabel: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onPressChange: (Boolean) -> Unit
+) {
+    var active by remember { mutableStateOf(false) }
     Box(
-        modifier = Modifier
-            .width(50.dp)
-            .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-            .clickable { onPress() },
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) accent else accent.copy(alpha = 0.16f))
+            .border(1.5.dp, if (active) Color.White else accent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val id = down.id
+                    down.consume()
+                    active = true
+                    onPressChange(true)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == id } ?: break
+                        if (!ch.pressed) {
+                            ch.consume()
+                            break
+                        }
+                    }
+                    active = false
+                    onPressChange(false)
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+                color = if (active) Color.White else accent
+            )
+            Text(
+                text = subLabel,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -796,9 +979,9 @@ private fun vibrateShort(context: Context) {
     runCatching {
         val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            v.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
+            v.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
-            v.vibrate(25)
+            v.vibrate(20)
         }
     }
 }

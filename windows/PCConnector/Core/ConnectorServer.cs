@@ -613,6 +613,17 @@ public sealed class ConnectorServer : IDisposable
                     {
                         using var doc = frame.Value.AsJson();
                         var r = doc.RootElement;
+                        Dictionary<string, string>? bindings = null;
+                        if (r.TryGetProperty("bindings", out var bEl) && bEl.ValueKind == JsonValueKind.Object)
+                        {
+                            bindings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var prop in bEl.EnumerateObject())
+                            {
+                                var v = prop.Value.GetString();
+                                if (!string.IsNullOrWhiteSpace(v))
+                                    bindings[prop.Name] = v;
+                            }
+                        }
                         GamepadMapper.ApplyState(
                             lx: r.TryGetProperty("lx", out var plx) ? plx.GetDouble() : 0,
                             ly: r.TryGetProperty("ly", out var ply) ? ply.GetDouble() : 0,
@@ -626,8 +637,11 @@ public sealed class ConnectorServer : IDisposable
                             y: r.TryGetProperty("y", out var py) && py.GetBoolean(),
                             l1: r.TryGetProperty("l1", out var pl1) && pl1.GetBoolean(),
                             r1: r.TryGetProperty("r1", out var pr1) && pr1.GetBoolean(),
+                            l2: r.TryGetProperty("l2", out var pl2) && pl2.GetBoolean(),
+                            r2: r.TryGetProperty("r2", out var pr2) && pr2.GetBoolean(),
                             start: r.TryGetProperty("start", out var pst) && pst.GetBoolean(),
-                            select: r.TryGetProperty("select", out var psl) && psl.GetBoolean());
+                            select: r.TryGetProperty("select", out var psl) && psl.GetBoolean(),
+                            bindings: bindings);
                         break;
                     }
 

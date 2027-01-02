@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>PC Connector — Admin</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050d1f;
+      --card: #0c1a36;
+      --border: #1e3562;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+      --accent-hover: #0284c7;
+      --danger: #ef4444;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", "Hind Siliguri", sans-serif;
+      background: radial-gradient(circle at top, #0d234d 0%, var(--bg) 55%);
+      color: var(--text);
+      padding: 20px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 36px; height: 36px; border-radius: 10px; }
+    .brand h1 { margin: 0; font-size: 18px; }
+    .brand small { color: var(--muted); font-size: 12px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.32);
+    }
+    .center-box {
+      max-width: 440px;
+      margin: 56px auto;
+      text-align: center;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #142850;
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn:hover { filter: brightness(1.1); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: var(--accent-hover); }
+    .btn.danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+    .btn.ok { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+    .btn.sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .err {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .hint {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(14, 165, 233, 0.12);
+      border: 1px solid rgba(14, 165, 233, 0.35);
+      color: #bae6fd;
+      font-size: 12.5px;
+      line-height: 1.55;
+      text-align: left;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .stat {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stat .label { color: var(--muted); font-size: 12px; }
+    .stat .val { font-size: 22px; font-weight: 800; margin-top: 2px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 11px 10px;
+      border-bottom: 1px solid rgba(30, 53, 98, 0.7);
+      text-align: left;
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.4px; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge.active { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge.banned { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .hidden { display: none !important; }
+    code { background: #07152e; padding: 2px 5px; border-radius: 5px; color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <img src="./logo.svg" alt="PC Connector" />
+        <div>
+          <h1>PC Connector — Admin Panel</h1>
+          <small>শুধু মালিকের জন্য সংরক্ষিত (সাইয়েদ আহম্মদ)</small>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a href="./index.html" class="btn sm">← ডাউনলোড পেজ</a>
+        <button id="logoutBtn" class="btn sm hidden" type="button">লগআউট</button>
+      </div>
+    </div>
+
+    <div id="loadingBox" class="card center-box">
+      <p style="margin:0;color:var(--muted);">যাচাই করা হচ্ছে…</p>
+    </div>
+
+    <div id="loginBox" class="card center-box hidden">
+      <div style="font-size:38px;margin-bottom:8px;">🔒</div>
+      <h2 style="margin:0 0 8px;">অ্যাডমিন লগইন</h2>
+      <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.55;">
+        এই প্যানেলটি Firebase Security Rules দিয়ে লক করা। শুধু অনুমোদিত মালিকের Gmail (<code>saiedahammad14@gmail.com</code>) দিয়ে ঢোকা যাবে।
+      </p>
+      <button id="signInBtn" class="btn primary" style="width:100%;" type="button">Google দিয়ে লগইন করুন</button>
+      <div id="authError" class="err hidden"></div>
+      <div id="domainHint" class="hint hidden">
+        যদি <code>unauthorized-domain</code> এরর আসে, তাহলে Firebase Console → <b>Authentication → Settings → Authorized domains</b>-এ <code>saiedahammad.github.io</code> যোগ করে দিন।
+      </div>
+    </div>
+
+    <div id="deniedBox" class="card center-box hidden">
+      <div style="font-size:38px;margin-bottom:8px;">⛔</div>
+      <h2 style="margin:0 0 8px;">অনুমতি নেই</h2>
+      <p style="margin:0 0 16px;font-size:13.5px;color:var(--muted);">
+        শুধুমাত্র <b>saiedahammad14@gmail.com</b> এই অ্যাডমিন প্যানেলে ঢুকতে পারবে।
+      </p>
+      <p id="deniedEmail" style="font-size:12.5px;color:#fca5a5;margin:0 0 16px;"></p>
+      <button id="switchBtn" class="btn primary" type="button">অন্য অ্যাকাউন্ট দিয়ে চেষ্টা করুন</button>
+    </div>
+
+    <div id="panelBox" class="hidden">
+      <div class="stats">
+        <div class="stat">
+          <div class="label">মোট ব্যবহারকারী</div>
+          <div id="statTotal" class="val">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">সক্রিয়</div>
+          <div id="statActive" class="val" style="color:var(--ok);">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">ব্যান করা</div>
+          <div id="statBanned" class="val" style="color:#f87171;">0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0;font-size:16px;">ব্যবহারকারীদের তালিকা</h2>
+            <small id="ownerBadge" style="color:var(--muted);"></small>
+          </div>
+          <input id="searchInput" type="search" placeholder="নাম বা Gmail খুঁজুন…" style="background:#07152e;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:10px;font-size:13px;min-width:200px;" />
+        </div>
+        <div id="panelError" class="err hidden" style="margin-bottom:12px;"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>নাম</th>
+                <th>Gmail</th>
+                <th>ডিভাইস</th>
+                <th>প্ল্যাটফর্ম</th>
+                <th>স্ট্যাটাস</th>
+                <th>অ্যাকশন</th>
+              </tr>
+            </thead>
+            <tbody id="usersBody">
+              <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px;">লোড হচ্ছে…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithPopup,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      query,
+      orderBy,
+      limit,
+      onSnapshot,
+      doc,
+      updateDoc,
+      deleteDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const ADMIN_EMAIL = "saiedahammad14@gmail.com";
+    const firebaseConfig = {
+      projectId: "gen-lang-client-0312841821",
+      appId: "1:911993563715:web:7828c36239b511e87342f6",
+      apiKey: "AIzaSyCWfXJM41syQQgpIAawMPTcxwk_E_eZnDo",
+      authDomain: "gen-lang-client-0312841821.firebaseapp.com",
+      storageBucket: "gen-lang-client-0312841821.firebasestorage.app",
+      messagingSenderId: "911993563715"
+    };
+    const DATABASE_ID = "ai-studio-pcconnector-4580b5fc-ff15-46d3-8cc0-266499751491";
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app, DATABASE_ID);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    const el = (id) => document.getElementById(id);
+    const loadingBox = el("loadingBox");
+    const loginBox = el("loginBox");
+    const deniedBox = el("deniedBox");
+    const panelBox = el("panelBox");
+    const logoutBtn = el("logoutBtn");
+    const authError = el("authError");
+    const domainHint = el("domainHint");
+    const panelError = el("panelError");
+    const usersBody = el("usersBody");
+    const searchInput = el("searchInput");
+
+    let unsub = null;
+    let allUsers = [];
+
+    function showOnly(target) {
+      [loadingBox, loginBox, deniedBox, panelBox].forEach((b) => b.classList.add("hidden"));
+      target.classList.remove("hidden");
+    }
+
+    function renderUsers() {
+      const q = (searchInput.value || "").trim().toLowerCase();
+      const filtered = q
+        ? allUsers.filter((u) =>
+            String(u.displayName || "").toLowerCase().includes(q) ||
+            String(u.email || "").toLowerCase().includes(q) ||
+            String(u.deviceModel || "").toLowerCase().includes(q)
+          )
+        : allUsers;
+
+      const activeCount = allUsers.filter((u) => u.status === "active").length;
+      const bannedCount = allUsers.filter((u) => u.status === "banned").length;
+      el("statTotal").textContent = String(allUsers.length);
+      el("statActive").textContent = String(activeCount);
+      el("statBanned").textContent = String(bannedCount);
+
+      usersBody.textContent = "";
+      if (filtered.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.style.textAlign = "center";
+        td.style.color = "#94a3b8";
+        td.style.padding = "24px";
+        td.textContent = "কোনো ব্যবহারকারী পাওয়া যায়নি।";
+        tr.appendChild(td);
+        usersBody.appendChild(tr);
+        return;
+      }
+
+      for (const u of filtered) {
+        const tr = document.createElement("tr");
+
+        const tdName = document.createElement("td");
+        tdName.style.fontWeight = "700";
+        tdName.textContent = u.displayName || "—";
+        tr.appendChild(tdName);
+
+        const tdEmail = document.createElement("td");
+        tdEmail.textContent = u.email || "—";
+        tr.appendChild(tdEmail);
+
+        const tdDevice = document.createElement("td");
+        tdDevice.style.color = "#cbd5e1";
+        tdDevice.textContent = u.deviceModel || "—";
+        tr.appendChild(tdDevice);
+
+        const tdPlat = document.createElement("td");
+        tdPlat.textContent = u.platform || "—";
+        tr.appendChild(tdPlat);
+
+        const tdStatus = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "badge " + (u.status === "banned" ? "banned" : "active");
+        badge.textContent = u.status === "banned" ? "ব্যান" : "সক্রিয়";
+        tdStatus.appendChild(badge);
+        tr.appendChild(tdStatus);
+
+        const tdAct = document.createElement("td");
+        const actWrap = document.createElement("div");
+        actWrap.className = "actions";
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "btn sm " + (u.status === "banned" ? "ok" : "danger");
+        toggleBtn.textContent = u.status === "banned" ? "চালু করুন" : "ব্যান";
+        toggleBtn.onclick = async () => {
+          panelError.classList.add("hidden");
+          try {
+            await updateDoc(doc(db, "users", u.id), {
+              status: u.status === "banned" ? "active" : "banned",
+              lastSeenAt: serverTimestamp()
+            });
+          } catch (err) {
+            panelError.textContent = "আপডেট করা যায়নি: " + (err?.message || err);
+            panelError.classList.remove("hidden");
+          }
+        };
+        actWrap.appendChild(toggleBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn sm danger";
+        delBtn.textContent = "মুছুন";
+        delBtn.onclick = async () => {
+          panelError.classList.add("hidden");
+          try {
+            await deleteDoc(doc(db, "users", u.id));
+          } catch (err) {
+            panelError.textContent = "মুছা যায়নি: " + (err?.message || err);
+            panelError.classList.remove("hidden");
+          }
+        };
+        actWrap.appendChild(delBtn);
+
+        tdAct.appendChild(actWrap);
+        tr.appendChild(tdAct);
+        usersBody.appendChild(tr);
+      }
+    }
+
+    searchInput.addEventListener("input", renderUsers);
+
+    async function doLogin() {
+      authError.classList.add("hidden");
+      domainHint.classList.add("hidden");
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        const msg = String(err?.code || err?.message || "লগইন ব্যর্থ হয়েছে");
+        authError.textContent = "লগইন ত্রুটি: " + msg;
+        authError.classList.remove("hidden");
+        if (msg.includes("unauthorized-domain")) {
+          domainHint.classList.remove("hidden");
+        }
+      }
+    }
+
+    el("signInBtn").onclick = doLogin;
+    el("switchBtn").onclick = async () => {
+      await signOut(auth);
+      await doLogin();
+    };
+    logoutBtn.onclick = async () => {
+      if (unsub) { unsub(); unsub = null; }
+      await signOut(auth);
+    };
+
+    onAuthStateChanged(auth, (user) => {
+      if (unsub) { unsub(); unsub = null; }
+      if (!user) {
+        logoutBtn.classList.add("hidden");
+        showOnly(loginBox);
+        return;
+      }
+      logoutBtn.classList.remove("hidden");
+      const email = (user.email || "").toLowerCase();
+      if (!user.emailVerified || email !== ADMIN_EMAIL.toLowerCase()) {
+        el("deniedEmail").textContent = "লগইন করা অ্যাকাউন্ট: " + (user.email || "Unknown");
+        showOnly(deniedBox);
+        return;
+      }
+
+      el("ownerBadge").textContent = "লগইন: " + user.email;
+      showOnly(panelBox);
+      panelError.classList.add("hidden");
+
+      const q = query(collection(db, "users"), orderBy("lastSeenAt", "desc"), limit(200));
+      unsub = onSnapshot(
+        q,
+        (snap) => {
+          allUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          renderUsers();
+        },
+        (err) => {
+          panelError.textContent = "ডেটা লোড ত্রুটি: " + (err?.message || err);
+          panelError.classList.remove("hidden");
+        }
+      );
+    });
+  </script>
+</body>
+</html>

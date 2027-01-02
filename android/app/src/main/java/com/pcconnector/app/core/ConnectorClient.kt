@@ -163,7 +163,7 @@ class ConnectorClient(
                 val sslSocket = sslContext.socketFactory.createSocket() as SSLSocket
                 sslSocket.keepAlive = true
                 sslSocket.tcpNoDelay = true
-                sslSocket.connect(InetSocketAddress(ip.trim(), port), 6000)
+                sslSocket.connect(InetSocketAddress(ip.trim(), port), 4000)
                 if (connectionEpoch.get() != myEpoch) {
                     runCatching { sslSocket.close() }
                     return@launch
@@ -393,13 +393,13 @@ class ConnectorClient(
         }
     }
 
-    fun sendFile(uri: Uri, origin: String = "manual") {
+    fun sendFile(uri: Uri, origin: String = "manual", transferIdOverride: String? = null) {
         if (!isAuthenticated) {
             onEvent(ConnectionEvent.ErrorMessage("Not connected & accepted yet"))
             return
         }
         scope.launch {
-            val transferId = UUID.randomUUID().toString()
+            val transferId = transferIdOverride?.ifBlank { null } ?: UUID.randomUUID().toString()
             val meta = resolveUriMetadata(uri)
             val fileName = meta.first
             val size = meta.second
@@ -620,8 +620,11 @@ class ConnectorClient(
         y: Boolean = false,
         l1: Boolean = false,
         r1: Boolean = false,
+        l2: Boolean = false,
+        r2: Boolean = false,
         start: Boolean = false,
-        select: Boolean = false
+        select: Boolean = false,
+        bindings: Map<String, String>? = null
     ) {
         if (!isAuthenticated) return
         scope.launch {
@@ -640,8 +643,15 @@ class ConnectorClient(
                     put("y", y)
                     put("l1", l1)
                     put("r1", r1)
+                    put("l2", l2)
+                    put("r2", r2)
                     put("start", start)
                     put("select", select)
+                    if (!bindings.isNullOrEmpty()) {
+                        val bObj = JSONObject()
+                        bindings.forEach { (k, v) -> bObj.put(k, v) }
+                        put("bindings", bObj)
+                    }
                 }
             )
         }
@@ -693,7 +703,7 @@ class ConnectorClient(
 
     private suspend fun pingLoop(myEpoch: Int) {
         while (scope.isActive && connectionEpoch.get() == myEpoch && socket != null) {
-            delay(10_000)
+            delay(6_000)
             if (connectionEpoch.get() != myEpoch) break
             sendSafeJson(Protocol.TYPE_PING, JSONObject().apply { put("ts", System.currentTimeMillis()) })
         }

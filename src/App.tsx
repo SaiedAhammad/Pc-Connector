@@ -24,6 +24,7 @@ const rawFileLoaders = import.meta.glob<string>(
     '/README.md',
     '/assets/logo.svg',
     '/download/index.html',
+    '/download/admin.html',
     '/docs/**/*.md',
     '/.github/workflows/*.yml',
     '/android/**/*',

@@ -1,13 +1,21 @@
 namespace PCConnector.Core;
 
 /// <summary>
-/// Maps Android touch/gyro game controller state to instant Windows keyboard/mouse controls
-/// so every PC game works immediately without requiring extra drivers.
+/// Maps Android touch/gyro game controller state to customizable Windows keyboard AND mouse bindings
+/// (e.g. MOUSE_LEFT for firing, MOUSE_RIGHT for aiming, WASD/Arrows, Space, Shift, Ctrl, E, R, etc.)
+/// using hardware scan codes so PC games respond reliably without requiring extra drivers.
 /// </summary>
 public static class GamepadMapper
 {
-    private static readonly HashSet<string> HeldKeys = new();
+    private static readonly HashSet<string> HeldActions = new();
     private static readonly object KeyLock = new();
+
+    private static string Resolve(Dictionary<string, string>? bindings, string slot, string fallback)
+    {
+        if (bindings != null && bindings.TryGetValue(slot, out var custom) && !string.IsNullOrWhiteSpace(custom))
+            return custom.Trim().ToUpperInvariant();
+        return fallback;
+    }
 
     public static void ApplyState(
         double lx,
@@ -22,41 +30,62 @@ public static class GamepadMapper
         bool y,
         bool l1,
         bool r1,
+        bool l2,
+        bool r2,
         bool start,
-        bool select)
+        bool select,
+        Dictionary<string, string>? bindings = null)
     {
         var desired = new HashSet<string>();
 
-        if (up || ly < -0.35) desired.Add("W");
-        if (down || ly > 0.35) desired.Add("S");
-        if (left || lx < -0.35) desired.Add("A");
-        if (right || lx > 0.35) desired.Add("D");
+        void AddIf(bool active, string slot, string fallback)
+        {
+            if (!active) return;
+            string action = Resolve(bindings, slot, fallback);
+            if (!string.IsNullOrWhiteSpace(action) && action != "NONE")
+                desired.Add(action);
+        }
 
-        if (a) desired.Add("SPACE");
-        if (b) desired.Add("ESC");
-        if (x) desired.Add("E");
-        if (y) desired.Add("R");
-        if (l1) desired.Add("SHIFT");
-        if (r1) desired.Add("CTRL");
-        if (start) desired.Add("ENTER");
-        if (select) desired.Add("TAB");
+        // Joystick directions (uses stick_* bindings if provided, else classic WASD)
+        AddIf(ly < -0.32, "stick_up", "W");
+        AddIf(ly > 0.32, "stick_down", "S");
+        AddIf(lx < -0.32, "stick_left", "A");
+        AddIf(lx > 0.32, "stick_right", "D");
+
+        // D-Pad buttons
+        AddIf(up, "up", "W");
+        AddIf(down, "down", "S");
+        AddIf(left, "left", "A");
+        AddIf(right, "right", "D");
+
+        // Face buttons & Shoulders / Triggers
+        AddIf(a, "a", "SPACE");
+        AddIf(b, "b", "ESC");
+        AddIf(x, "x", "E");
+        AddIf(y, "y", "R");
+        AddIf(l1, "l1", "SHIFT");
+        AddIf(r1, "r1", "CTRL");
+        AddIf(l2, "l2", "MOUSE_RIGHT");
+        AddIf(r2, "r2", "MOUSE_LEFT");
+        AddIf(start, "start", "ENTER");
+        AddIf(select, "select", "TAB");
 
         lock (KeyLock)
         {
-            foreach (var k in HeldKeys.ToList())
+            foreach (var act in HeldActions.ToList())
             {
-                if (!desired.Contains(k))
+                if (!desired.Contains(act))
                 {
-                    InputInjector.SendKeyEvent(k, "up");
-                    HeldKeys.Remove(k);
+                    InputInjector.SendBindingAction(act, "up");
+                    HeldActions.Remove(act);
                 }
             }
-            foreach (var k in desired)
+            foreach (var act in desired)
             {
-                if (!HeldKeys.Contains(k))
+                if (!HeldActions.Contains(act))
                 {
-                    InputInjector.SendKeyEvent(k, "down");
-                    HeldKeys.Add(k);
+                    InputInjector.SendBindingAction(act, "down");
+                    HeldActions.Add(act);
                 }
             }
         }
@@ -66,11 +95,11 @@ public static class GamepadMapper
     {
         lock (KeyLock)
         {
-            foreach (var k in HeldKeys)
+            foreach (var act in HeldActions)
             {
-                InputInjector.SendKeyEvent(k, "up");
+                InputInjector.SendBindingAction(act, "up");
             }
-            HeldKeys.Clear();
+            HeldActions.Clear();
         }
     }
 }

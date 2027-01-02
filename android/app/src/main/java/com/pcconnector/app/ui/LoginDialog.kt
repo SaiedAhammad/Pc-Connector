@@ -1,8 +1,13 @@
 package com.pcconnector.app.ui
 
+import android.Manifest
 import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,10 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.net.URLEncoder
-
-const val VERIFY_PORTAL_URL =
-    "https://ais-pre-qjdfgd56dtmo4znvje5rwe-1003292550426.asia-southeast1.run.app"
+import androidx.core.content.ContextCompat
 
 fun detectGoogleAccounts(context: Context): List<String> {
     return try {
@@ -62,14 +65,80 @@ fun AccountLoginDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val detectedEmails = remember { detectGoogleAccounts(context) }
-
+    var detectedEmails by remember { mutableStateOf(detectGoogleAccounts(context)) }
     var email by remember { mutableStateOf(initialEmail.ifBlank { detectedEmails.firstOrNull().orEmpty() }) }
     var fullName by remember { mutableStateOf(initialName) }
     var validationError by remember { mutableStateOf("") }
 
-    val deviceLabel = remember {
-        "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android Phone" }
+    // Native Android Account Picker shows ALL Gmail accounts on the phone (works on Android 8-15!)
+    val accountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val picked = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim().orEmpty()
+            if (picked.contains("@")) {
+                email = picked
+                validationError = ""
+                if (picked !in detectedEmails) {
+                    detectedEmails = (listOf(picked) + detectedEmails).distinct()
+                }
+            }
+        }
+    }
+
+    val contactsPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val list = detectGoogleAccounts(context)
+            detectedEmails = list
+            if (email.isBlank() && list.isNotEmpty()) {
+                email = list.first()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (detectedEmails.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.GET_ACCOUNTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                detectedEmails = detectGoogleAccounts(context)
+            } else {
+                runCatching { contactsPermLauncher.launch(Manifest.permission.GET_ACCOUNTS) }
+            }
+        }
+    }
+
+    fun openAllGmailPicker() {
+        runCatching {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AccountManager.newChooseAccountIntent(
+                    null,
+                    null,
+                    arrayOf("com.google"),
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                AccountManager.newChooseAccountIntent(
+                    null,
+                    null,
+                    arrayOf("com.google"),
+                    false,
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            }
+            accountPickerLauncher.launch(intent)
+        }
     }
 
     AlertDialog(
@@ -87,17 +156,27 @@ fun AccountLoginDialog(
             ) {
                 Text(
                     text = if (bn) {
-                        "PC Connector ব্যবহারের জন্য আপনার Gmail এবং সঠিক নাম দিয়ে লগইন কনফার্ম করুন।"
+                        "আপনার ফোনের Gmail বাছাই করুন এবং সঠিক নাম দিয়ে লগইন কনফার্ম করুন।"
                     } else {
-                        "Confirm your Gmail address and full name to activate your account."
+                        "Pick your Gmail account from this phone and enter your full name."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                OutlinedButton(
+                    onClick = ::openAllGmailPicker,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (bn) "ফোনের সব Gmail দেখুন ও বাছুন" else "Show All Gmail Accounts on Phone",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 if (detectedEmails.isNotEmpty()) {
                     Text(
-                        text = if (bn) "ফোনে পাওয়া Gmail অ্যাকাউন্ট (ট্যাপ করে বাছুন):" else "Detected Gmail accounts (tap to select):",
+                        text = if (bn) "পাওয়া Gmail অ্যাকাউন্ট (ট্যাপ করে বাছুন):" else "Detected Gmail accounts (tap to select):",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -119,7 +198,10 @@ fun AccountLoginDialog(
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                                         RoundedCornerShape(14.dp)
                                     )
-                                    .clickable { email = acc }
+                                    .clickable {
+                                        email = acc
+                                        validationError = ""
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
@@ -162,26 +244,6 @@ fun AccountLoginDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        val trimmedEmail = email.trim()
-                        val trimmedName = fullName.trim()
-                        if (!trimmedEmail.contains("@") || trimmedName.isBlank()) {
-                            validationError = if (bn) "সঠিক Gmail এবং আপনার নাম লিখুন।" else "Enter a valid Gmail and your full name."
-                            return@OutlinedButton
-                        }
-                        val encodedEmail = URLEncoder.encode(trimmedEmail, "UTF-8")
-                        val encodedName = URLEncoder.encode(trimmedName, "UTF-8")
-                        val encodedDevice = URLEncoder.encode(deviceLabel, "UTF-8")
-                        val url = "$VERIFY_PORTAL_URL/?verify=1&email=$encodedEmail&name=$encodedName&device=$encodedDevice&platform=android"
-                        com.pcconnector.app.core.CreatorAttribution.openExternalUrl(context, url)
-                        onConfirm(trimmedEmail, trimmedName, true)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (bn) "Google দিয়ে ক্লাউড ভেরিফাই করুন" else "Verify with Google in Browser")
                 }
             }
         },

@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.aspectRatio
 import com.pcconnector.app.R
 import com.pcconnector.app.core.ConnectorClient
 import kotlin.math.abs
@@ -115,7 +116,11 @@ fun InputScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var liveText by remember { mutableStateOf("") }
     var gyroEnabled by remember { mutableStateOf(false) }
-    val strokePoints = remember { mutableStateListOf<Offset>() }
+    var tabletWideAspect by remember { mutableStateOf(true) }
+    var lastNormX by remember { mutableFloatStateOf(0.5f) }
+    var lastNormY by remember { mutableFloatStateOf(0.5f) }
+    val strokePaths = remember { mutableStateListOf<List<Offset>>() }
+    var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
     val sensorManager = remember { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
     val gyroSensor = remember { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) }
@@ -184,11 +189,19 @@ fun InputScreen(
         liveText = newValue
     }
 
-    Column(
-        modifier = Modifier
+    val columnMod = if (modeTab == 0) {
+        Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    } else {
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    }
+
+    Column(
+        modifier = columnMod,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Top Header: Title | Info button | 3-dot settings menu (Left-Handed, Speed, Mouse/Tablet switch)
@@ -595,65 +608,138 @@ fun InputScreen(
                 }
             }
         } else {
-            // HUGE GRAPHICS TABLET PAD (480.dp)
+            // FIXED GRAPHICS TABLET PAD (no parent scroll conflict, exact aspect ratio, NO jump-to-center on pen lift!)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 OutlinedButton(
-                    onClick = { client.sendKeyCombo(listOf("CTRL", "Z")) },
+                    onClick = {
+                        if (strokePaths.isNotEmpty()) strokePaths.removeAt(strokePaths.lastIndex)
+                        client.sendKeyCombo(listOf("CTRL", "Z"))
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) { Text(if (bn) "Undo" else "Undo") }
+                ) { Text(if (bn) "Undo" else "Undo", fontSize = 12.sp, maxLines = 1) }
                 OutlinedButton(
                     onClick = { client.sendKeyCombo(listOf("CTRL", "Y")) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) { Text(if (bn) "Redo" else "Redo") }
+                ) { Text(if (bn) "Redo" else "Redo", fontSize = 12.sp, maxLines = 1) }
                 OutlinedButton(
-                    onClick = { strokePoints.clear() },
+                    onClick = { client.sendKeyEvent("B") },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
-                ) { Text(if (bn) "মুছুন" else "Clear") }
+                ) { Text(if (bn) "ব্রাশ" else "Brush", fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = { client.sendKeyEvent("E") },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "ইরেজার" else "Erase", fontSize = 12.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        strokePaths.clear()
+                        activeStroke = emptyList()
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "মুছুন" else "Clear", fontSize = 12.sp, maxLines = 1) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (tabletWideAspect) {
+                        if (bn) "ম্যাপ: ১৬:৯ (ল্যাপটপের মতো সঠিক মাপ)" else "Map: 16:9 (accurate laptop ratio)"
+                    } else {
+                        if (bn) "ম্যাপ: বড় পুরো প্যাড" else "Map: Full Tall Pad"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = {
+                        tabletWideAspect = !tabletWideAspect
+                        strokePaths.clear()
+                        activeStroke = emptyList()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        if (tabletWideAspect) (if (bn) "বড় করুন" else "Tall Pad") else "16:9 Fit",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             val glowLine = Color(0xFF38BDF8)
             val coreLine = MaterialTheme.colorScheme.primary
-            Box(
-                modifier = Modifier
+            val tabletBoxMod = if (tabletWideAspect) {
+                Modifier
                     .fillMaxWidth()
-                    .height(480.dp)
+                    .aspectRatio(16f / 10f)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            }
+            Box(
+                modifier = tabletBoxMod
                     .clip(RoundedCornerShape(20.dp))
                     .background(padSurfaceColor)
                     .border(1.5.dp, padBorderColor, RoundedCornerShape(20.dp))
                     .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { pos ->
-                                strokePoints.add(pos)
-                                client.sendTabletPointer(
-                                    (pos.x / size.width).coerceIn(0f, 1f),
-                                    (pos.y / size.height).coerceIn(0f, 1f),
-                                    "down"
-                                )
-                            },
-                            onDrag = { change, _ ->
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startPos = down.position
+                            val startX = (startPos.x / size.width).coerceIn(0f, 1f)
+                            val startY = (startPos.y / size.height).coerceIn(0f, 1f)
+                            lastNormX = startX
+                            lastNormY = startY
+                            val current = mutableListOf(startPos)
+                            activeStroke = current.toList()
+                            client.sendTabletPointer(startX, startY, "down")
+
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    val endPos = change.position
+                                    val endX = (endPos.x / size.width).coerceIn(0f, 1f)
+                                    val endY = (endPos.y / size.height).coerceIn(0f, 1f)
+                                    lastNormX = endX
+                                    lastNormY = endY
+                                    break
+                                }
                                 change.consume()
                                 val pos = change.position
-                                strokePoints.add(pos)
-                                client.sendTabletPointer(
-                                    (pos.x / size.width).coerceIn(0f, 1f),
-                                    (pos.y / size.height).coerceIn(0f, 1f),
-                                    "move"
-                                )
-                            },
-                            onDragEnd = {
-                                client.sendTabletPointer(0.5f, 0.5f, "up")
-                            },
-                            onDragCancel = {
-                                client.sendTabletPointer(0.5f, 0.5f, "up")
+                                val nx = (pos.x / size.width).coerceIn(0f, 1f)
+                                val ny = (pos.y / size.height).coerceIn(0f, 1f)
+                                lastNormX = nx
+                                lastNormY = ny
+                                current.add(pos)
+                                activeStroke = current.toList()
+                                client.sendTabletPointer(nx, ny, "move")
                             }
-                        )
+
+                            if (current.isNotEmpty()) {
+                                strokePaths.add(current.toList())
+                            }
+                            activeStroke = emptyList()
+                            // Release RIGHT where the pen lifted (never teleport to 0.5, 0.5!)
+                            client.sendTabletPointer(lastNormX, lastNormY, "up")
+                        }
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val step = 40.dp.toPx()
+                    val step = 36.dp.toPx()
                     var gx = step
                     while (gx < size.width) {
                         var gy = step
@@ -663,19 +749,25 @@ fun InputScreen(
                         }
                         gx += step
                     }
-                    for (i in 1 until strokePoints.size) {
-                        val a = strokePoints[i - 1]
-                        val b = strokePoints[i]
-                        if ((b - a).getDistance() < 90f) {
-                            drawLine(glowLine.copy(alpha = 0.28f), a, b, strokeWidth = 11f, cap = StrokeCap.Round)
-                            drawLine(coreLine, a, b, strokeWidth = 5f, cap = StrokeCap.Round)
+                    fun drawPathStroke(pts: List<Offset>) {
+                        if (pts.size == 1) {
+                            drawCircle(coreLine, radius = 3.2f, center = pts[0])
+                            return
+                        }
+                        for (i in 1 until pts.size) {
+                            val a = pts[i - 1]
+                            val b = pts[i]
+                            drawLine(glowLine.copy(alpha = 0.25f), a, b, strokeWidth = 10f, cap = StrokeCap.Round)
+                            drawLine(coreLine, a, b, strokeWidth = 4.6f, cap = StrokeCap.Round)
                         }
                     }
+                    strokePaths.forEach { drawPathStroke(it) }
+                    if (activeStroke.isNotEmpty()) drawPathStroke(activeStroke)
                 }
-                if (strokePoints.isEmpty()) {
+                if (strokePaths.isEmpty() && activeStroke.isEmpty()) {
                     Text(
-                        text = if (bn) "এখানে আঁকুন — সরাসরি PC-তে Paint/Photoshop/Krita-তে আঁকা হবে"
-                        else "Draw here — maps directly to your PC screen",
+                        text = if (bn) "এখানে আঁকুন — সরাসরি PC-তে Paint / Photoshop / Krita-তে আঁকা হবে"
+                        else "Draw here — maps accurately to your PC screen",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -684,6 +776,19 @@ fun InputScreen(
                             .padding(16.dp)
                     )
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { client.sendMouseButton("right", "click") },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "রাইট ক্লিক" else "Right Click", fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = { client.sendKeyCombo(listOf("CTRL", "S")) },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (bn) "সেভ (Ctrl+S)" else "Save (Ctrl+S)", fontSize = 12.sp) }
             }
             Text(
                 text = if (bn) "মাউস প্যাডে ফিরতে উপরের (⋮) মেনুতে চাপ দিন।"
@@ -695,6 +800,6 @@ fun InputScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 }

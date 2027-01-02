@@ -30,7 +30,9 @@ data class StagedFile(
     val name: String,
     val size: Long,
     val mimeType: String,
-    val fromShare: Boolean = false
+    val fromShare: Boolean = false,
+    val isSending: Boolean = false,
+    val sendProgress: Float = 0f
 )
 
 enum class ConnectionPhase {
@@ -95,6 +97,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Keep reconnecting automatically until user explicitly clicks Disconnect
     private var userManuallyDisconnected = false
     private var pendingQrAutoPin: String = ""
+    private var autoScanFallbackUsed = false
 
     private val _state = MutableStateFlow(
         MainUiState(
@@ -117,8 +120,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun tryAutoReconnectIfNeeded() {
         if (userManuallyDisconnected) return
         if (_state.value.phase != ConnectionPhase.DISCONNECTED) return
-        val lastTrusted = store.getTrustedPcs().lastOrNull() ?: return
-        connectToTrusted(lastTrusted)
+        if (store.getTrustedPcs().isEmpty()) return
+        // Always scan LAN first so DHCP IP changes (phone hotspot / Wi-Fi) are picked up immediately!
+        autoScanFallbackUsed = false
+        scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = true)
     }
 
     fun checkForUpdates(notifyIfFound: Boolean = false) {
@@ -155,18 +160,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(manualIp = ip, errorMessage = "") }
     }
 
-    fun scanNetwork(autoConnectIfTrusted: Boolean = false) {
+    fun scanNetwork(autoConnectIfTrusted: Boolean = false, fallbackToLastTrustedIp: Boolean = false) {
         if (_state.value.isScanning) return
         _state.update { it.copy(isScanning = true, errorMessage = "") }
         viewModelScope.launch {
             val found = discovery.discover(store.deviceId, store.deviceName)
-            _state.update { it.copy(isScanning = false, discoveredPcs = found) }
+            // Keep saved trusted PC IPs automatically synced with the latest live LAN IP
+            val trustedList = store.getTrustedPcs()
+            var updatedTrusted = false
+            var latestManualIp = _state.value.manualIp
+            for (pc in found) {
+                val match = trustedList.firstOrNull { it.pcId == pc.pcId }
+                if (match != null && match.lastIp != pc.ip) {
+                    store.saveTrustedPc(match.copy(lastIp = pc.ip, pcName = pc.pcName, tlsPort = pc.tlsPort))
+                    store.lastManualIp = pc.ip
+                    latestManualIp = pc.ip
+                    updatedTrusted = true
+                }
+            }
+            _state.update {
+                it.copy(
+                    isScanning = false,
+                    discoveredPcs = found,
+                    manualIp = latestManualIp,
+                    trustedPcs = if (updatedTrusted) store.getTrustedPcs() else it.trustedPcs
+                )
+            }
 
             if (autoConnectIfTrusted && !userManuallyDisconnected && _state.value.phase == ConnectionPhase.DISCONNECTED) {
                 val trustedIds = store.getTrustedPcs().map { it.pcId }.toSet()
                 val match = found.firstOrNull { it.pcId in trustedIds }
                 if (match != null) {
+                    autoScanFallbackUsed = false
                     connectToDiscovered(match)
+                } else if (fallbackToLastTrustedIp) {
+                    val lastTrusted = store.getTrustedPcs().firstOrNull()
+                    if (lastTrusted != null) {
+                        autoScanFallbackUsed = true
+                        connectToTrusted(lastTrusted)
+                    }
                 }
             }
         }
@@ -338,8 +370,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { st -> st.copy(stagedFiles = st.stagedFiles.filterNot { it.id == id }) }
     }
 
+    fun clearAllStagedFiles() {
+        _state.update { st -> st.copy(stagedFiles = st.stagedFiles.filter { it.isSending }) }
+    }
+
     fun sendStagedFile(file: StagedFile, origin: String = "manual") {
-        client.sendFile(file.uri, origin = origin)
+        if (file.isSending) return
+        _state.update { st ->
+            st.copy(
+                stagedFiles = st.stagedFiles.map {
+                    if (it.id == file.id) it.copy(isSending = true, sendProgress = 0.02f) else it
+                }
+            )
+        }
+        client.sendFile(file.uri, origin = origin, transferIdOverride = file.id)
     }
 
     fun sendBubblePreview(file: StagedFile, edge: String, progress: Float) {
@@ -347,8 +391,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun commitBubbleDrop(file: StagedFile) {
+        if (file.isSending) return
         client.sendBubbleCommit(file.id)
-        client.sendFile(file.uri, origin = "bubble_drop")
+        _state.update { st ->
+            st.copy(
+                stagedFiles = st.stagedFiles.map {
+                    if (it.id == file.id) it.copy(isSending = true, sendProgress = 0.02f) else it
+                }
+            )
+        }
+        client.sendFile(file.uri, origin = "bubble_drop", transferIdOverride = file.id)
     }
 
     fun cancelBubbleDrop(file: StagedFile) {
@@ -532,6 +584,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             is ConnectionEvent.Disconnected -> {
                 ConnectionKeepAliveService.stop(getApplication())
+                val rawMsg = event.message
+                val isUnreachable = rawMsg.contains("EHOSTUNREACH", ignoreCase = true) ||
+                    rawMsg.contains("No route to host", ignoreCase = true) ||
+                    rawMsg.contains("ENETUNREACH", ignoreCase = true) ||
+                    rawMsg.contains("ETIMEDOUT", ignoreCase = true) ||
+                    rawMsg.contains("ECONNREFUSED", ignoreCase = true) ||
+                    rawMsg.contains("failed to connect", ignoreCase = true)
+
+                val bn = _state.value.language == "bn"
+                val friendlyError = when {
+                    rawMsg == "Disconnected" -> ""
+                    isUnreachable && bn -> "ল্যাপটপের সাথে সংযোগ পাওয়া যায়নি (IP বদলাতে পারে)। নতুন করে স্ক্যান করা হচ্ছে…"
+                    isUnreachable -> "Could not reach laptop (its Wi-Fi/Hotspot IP may have changed). Scanning for the new IP…"
+                    else -> rawMsg
+                }
+
                 _state.update {
                     it.copy(
                         phase = ConnectionPhase.DISCONNECTED,
@@ -541,8 +609,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         screenStreaming = false,
                         screenFrameBytes = null,
                         fullscreenMode = "",
-                        errorMessage = if (event.message == "Disconnected") "" else event.message
+                        errorMessage = friendlyError
                     )
+                }
+
+                // Automatically scan LAN once to recover if hotspot/Wi-Fi assigned the laptop a new IP!
+                if (isUnreachable && !userManuallyDisconnected && !autoScanFallbackUsed && store.getTrustedPcs().isNotEmpty()) {
+                    autoScanFallbackUsed = true
+                    scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = false)
                 }
             }
 
@@ -581,12 +655,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is ConnectionEvent.TransferUpdated -> {
                 _state.update { st ->
                     val existing = st.transfers.indexOfFirst { it.id == event.item.id }
-                    val updated = if (existing >= 0) {
+                    val updatedTransfers = if (existing >= 0) {
                         st.transfers.toMutableList().apply { set(existing, event.item) }
                     } else {
                         listOf(event.item) + st.transfers
                     }
-                    st.copy(transfers = updated.take(30))
+                    // Auto-remove sent files from stagedFiles queue once completed so users always know what's left!
+                    val updatedStaged = if (event.item.direction == "send") {
+                        when (event.item.status) {
+                            "done" -> st.stagedFiles.filterNot { it.id == event.item.id }
+                            "active" -> st.stagedFiles.map {
+                                if (it.id == event.item.id) it.copy(isSending = true, sendProgress = event.item.progress)
+                                else it
+                            }
+                            else -> st.stagedFiles.map {
+                                if (it.id == event.item.id) it.copy(isSending = false, sendProgress = 0f)
+                                else it
+                            }
+                        }
+                    } else {
+                        st.stagedFiles
+                    }
+                    st.copy(transfers = updatedTransfers.take(30), stagedFiles = updatedStaged)
                 }
             }
 

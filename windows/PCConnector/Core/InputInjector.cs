@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 namespace PCConnector.Core;
 
 /// <summary>
-/// Win32 SendInput wrapper compatible with Windows 10 (64-bit).
-/// Supports relative mouse motion, buttons, left-handed swap, scroll, Unicode text (including Bangla), and key combos.
+/// Win32 SendInput wrapper compatible with Windows 10/11 (64-bit).
+/// Sends real hardware scan codes (wScan + EXTENDEDKEY) so PC games (FPS, Unity, Unreal,
+/// GTA, Racing, etc.) respond reliably, plus mouse buttons, absolute tablet positioning,
+/// scroll, and Unicode text (including Bangla).
 /// </summary>
 public static class InputInjector
 {
@@ -21,10 +23,11 @@ public static class InputInjector
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
-    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
 
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const uint MAPVK_VK_TO_VSC = 0;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT
@@ -63,6 +66,9 @@ public static class InputInjector
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     public static void MoveMouse(double dx, double dy)
     {
@@ -216,9 +222,36 @@ public static class InputInjector
         SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
     }
 
+    /// <summary>
+    /// Supports both keyboard keys AND virtual mouse bindings:
+    /// "MOUSE_LEFT", "MOUSE_RIGHT", "MOUSE_MIDDLE" (never swapped by left-handed mode).
+    /// </summary>
+    public static void SendBindingAction(string binding, string action)
+    {
+        if (string.IsNullOrWhiteSpace(binding)) return;
+        string norm = binding.Trim().ToUpperInvariant();
+        if (norm is "NONE" or "") return;
+
+        switch (norm)
+        {
+            case "MOUSE_LEFT" or "LMB" or "LEFT_CLICK":
+                MouseButton("left", action == "tap" ? "click" : action, leftHanded: false);
+                return;
+            case "MOUSE_RIGHT" or "RMB" or "RIGHT_CLICK":
+                MouseButton("right", action == "tap" ? "click" : action, leftHanded: false);
+                return;
+            case "MOUSE_MIDDLE" or "MMB" or "MIDDLE_CLICK":
+                MouseButton("middle", action == "tap" ? "click" : action, leftHanded: false);
+                return;
+            default:
+                SendKeyEvent(norm, action);
+                return;
+        }
+    }
+
     public static void SendKeyEvent(string key, string action)
     {
-        ushort vk = MapVirtualKey(key);
+        ushort vk = MapVirtualKeyCode(key);
         if (vk == 0) return;
         var list = new List<INPUT>();
         if (action == "down") list.Add(MakeKey(vk, false));
@@ -233,7 +266,7 @@ public static class InputInjector
 
     public static void SendKeyCombo(IEnumerable<string> keys)
     {
-        var vks = keys.Select(MapVirtualKey).Where(v => v != 0).ToList();
+        var vks = keys.Select(MapVirtualKeyCode).Where(v => v != 0).ToList();
         if (vks.Count == 0) return;
         var list = new List<INPUT>(vks.Count * 2);
         foreach (var vk in vks) list.Add(MakeKey(vk, false));
@@ -247,28 +280,56 @@ public static class InputInjector
         U = new InputUnion { mi = new MOUSEINPUT { dwFlags = flag } }
     };
 
-    private static INPUT MakeKey(ushort vk, bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        U = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? KEYEVENTF_KEYUP : 0 } }
-    };
+    private static bool IsExtendedKey(ushort vk) =>
+        vk is 0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E or 0x5B or 0x5C or 0xA3 or 0xA5;
 
-    private static ushort MapVirtualKey(string key) => key.Trim().ToUpperInvariant() switch
+    private static INPUT MakeKey(ushort vk, bool up)
+    {
+        ushort scan = (ushort)MapVirtualKey(vk, MAPVK_VK_TO_VSC);
+        uint flags = up ? KEYEVENTF_KEYUP : 0u;
+        if (IsExtendedKey(vk)) flags |= KEYEVENTF_EXTENDEDKEY;
+        return new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion
+            {
+                ki = new KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = scan,
+                    dwFlags = flags
+                }
+            }
+        };
+    }
+
+    private static ushort MapVirtualKeyCode(string key) => key.Trim().ToUpperInvariant() switch
     {
         "CTRL" or "CONTROL" => 0x11,
+        "LCTRL" => 0xA2,
+        "RCTRL" => 0xA3,
         "ALT" => 0x12,
+        "LALT" => 0xA4,
+        "RALT" => 0xA5,
         "SHIFT" => 0x10,
+        "LSHIFT" => 0xA0,
+        "RSHIFT" => 0xA1,
         "WIN" or "META" => 0x5B,
         "ENTER" or "RETURN" => 0x0D,
         "BACKSPACE" => 0x08,
         "TAB" => 0x09,
         "ESC" or "ESCAPE" => 0x1B,
         "SPACE" => 0x20,
-        "LEFT" => 0x25,
-        "UP" => 0x26,
-        "RIGHT" => 0x27,
-        "DOWN" => 0x28,
-        "DELETE" => 0x2E,
+        "LEFT" or "ARROW_LEFT" => 0x25,
+        "UP" or "ARROW_UP" => 0x26,
+        "RIGHT" or "ARROW_RIGHT" => 0x27,
+        "DOWN" or "ARROW_DOWN" => 0x28,
+        "INSERT" => 0x2D,
+        "DELETE" or "DEL" => 0x2E,
+        "HOME" => 0x24,
+        "END" => 0x23,
+        "PGUP" => 0x21,
+        "PGDN" => 0x22,
         "F1" => 0x70,
         "F2" => 0x71,
         "F3" => 0x72,
@@ -281,14 +342,7 @@ public static class InputInjector
         "F10" => 0x79,
         "F11" => 0x7A,
         "F12" => 0x7B,
-        "C" => 0x43,
-        "D" => 0x44,
-        "V" => 0x56,
-        "X" => 0x58,
-        "Z" => 0x5A,
-        "A" => 0x41,
-        "F" => 0x46,
-        _ when key.Length == 1 && char.IsLetterOrDigit(key[0]) => char.ToUpperInvariant(key[0]),
+        _ when key.Trim().Length == 1 && char.IsLetterOrDigit(key.Trim()[0]) => char.ToUpperInvariant(key.Trim()[0]),
         _ => 0
     };
 }
