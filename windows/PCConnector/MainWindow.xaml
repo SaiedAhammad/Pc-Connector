@@ -34,6 +34,9 @@
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
                     <Button x:Name="DisconnectBtn" Content="Disconnect" Visibility="Collapsed" Click="DisconnectBtn_Click"
                             Padding="10,8" Margin="0,0,0,8" Background="{DynamicResource DangerBrush}" Foreground="White" BorderThickness="0"/>
+                    <Button x:Name="FloatingRecorderSidebarBtn" Content="স্ক্রিন রেকর্ডার" Click="ShowRecorderPanelBtn_Click"
+                            Padding="10,7" Margin="0,0,0,6" FontWeight="SemiBold"
+                            Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentTextBrush}" BorderThickness="0"/>
                     <Button x:Name="GuideBtn" Content="ব্যবহার নির্দেশনা" Click="GuideBtn_Click"
                             Padding="10,7" Margin="0,0,0,6" Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
                     <Button x:Name="UpdateBtn" Content="Check Update" Click="UpdateBtn_Click"
@@ -326,6 +329,58 @@
                     <TextBlock x:Name="ToolsHeading" Text="Audio, Camera &amp; Tools" FontSize="22" FontWeight="Bold"
                                Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14"/>
 
+                    <!-- BUILT-IN SCREEN RECORDER (ZERO EXTRA DRIVERS!) -->
+                    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="#EF4444"
+                            BorderThickness="1.2" CornerRadius="14" Padding="18" Margin="0,0,0,14">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="RecorderTitle" Text="Built-in Screen Recorder (No Drivers Needed)"
+                                               FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock x:Name="RecorderDesc"
+                                               Text="Records PC screen + system sound + toggleable Mic + optional live Phone Camera PiP — saves directly as playable .avi with zero external software."
+                                               FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,0"
+                                               Foreground="{DynamicResource TextMutedBrush}"/>
+                                </StackPanel>
+                                <TextBlock x:Name="RecorderStatusText" Grid.Column="2" Text="Ready"
+                                           FontSize="12" FontWeight="Bold" VerticalAlignment="Top"
+                                           Foreground="{DynamicResource SuccessBrush}"/>
+                            </Grid>
+
+                            <WrapPanel Margin="0,6,0,8">
+                                <CheckBox x:Name="RecSysAudioCheck" IsChecked="True" Checked="RecOption_Changed" Unchecked="RecOption_Changed"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" Margin="0,0,16,6"
+                                          Content="Record PC System Sound"/>
+                                <CheckBox x:Name="RecMicCheck" IsChecked="False" Checked="RecOption_Changed" Unchecked="RecOption_Changed"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" Margin="0,0,16,6"
+                                          Content="Record Microphone (My Voice)"/>
+                                <CheckBox x:Name="RecPhoneCamCheck" IsChecked="False" Checked="RecOption_Changed" Unchecked="RecOption_Changed"
+                                          Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" Margin="0,0,0,6"
+                                          Content="Include Phone Camera Overlay"/>
+                            </WrapPanel>
+
+                            <WrapPanel>
+                                <Button x:Name="RecStartStopBtn" Content="● Start Recording" Click="RecStartStopBtn_Click"
+                                        Padding="16,8" Margin="0,0,8,6" FontWeight="Bold"
+                                        Background="#DC2626" Foreground="White" BorderThickness="0"/>
+                                <Button x:Name="ShowRecorderPanelBtn" Content="Open Floating Corner Panel" Click="ShowRecorderPanelBtn_Click"
+                                        Padding="14,8" Margin="0,0,8,6" FontWeight="SemiBold"
+                                        Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentTextBrush}" BorderThickness="0"/>
+                                <Button x:Name="OpenRecordingsFolderBtn" Content="Open Recordings Folder" Click="OpenRecordingsFolderBtn_Click"
+                                        Padding="14,8" Margin="0,0,0,6"
+                                        Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                            </WrapPanel>
+
+                            <TextBlock x:Name="RecorderLastSavedText" Text="" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SuccessBrush}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+
                     <!-- BUILT-IN LIVE PHONE CAMERA PREVIEW -->
                     <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}"
                             BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,0,0,14">
@@ -375,9 +430,16 @@
                                         Padding="12,6" Margin="0,0,8,6" FontSize="12"
                                         Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
                                 <Button x:Name="CamOpenBrowserBtn" Content="Open in Browser" Click="CamOpenBrowserBtn_Click"
-                                        Padding="12,6" Margin="0,0,0,6" FontSize="12"
+                                        Padding="12,6" Margin="0,0,8,6" FontSize="12"
                                         Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                                <Button x:Name="RegisterCamBtn" Content="Register PC Connector Camera" Click="RegisterCamBtn_Click"
+                                        Padding="12,6" Margin="0,0,0,6" FontSize="12" FontWeight="SemiBold"
+                                        Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"/>
                             </WrapPanel>
+
+                            <CheckBox x:Name="SendToVirtualCamCheck" IsChecked="True"
+                                      Foreground="{DynamicResource SuccessBrush}" FontWeight="SemiBold" Margin="0,0,0,10"
+                                      Content="Feed live phone video to &quot;PC Connector Camera&quot; (Zoom / Google Meet / Messenger / Discord — no OBS needed)"/>
 
                             <Border Background="#070B14" BorderBrush="{DynamicResource BorderBrushTheme}"
                                     BorderThickness="1" CornerRadius="10" Height="290" ClipToBounds="True">
@@ -443,11 +505,11 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <TextBlock Text="Virtual Webcam (Windows 10 safe)" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="Uses free OBS Studio Virtual Camera (no Windows 11-only APIs)." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    <TextBlock x:Name="BuiltInCamDriverTitle" Text="PC Connector Camera (Built-in — No OBS Needed!)" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource SuccessBrush}"/>
+                                    <TextBlock x:Name="BuiltInCamDriverDesc" Text="Auto-registered by Setup for Zoom, Google Meet, Messenger &amp; Discord. Click to re-register if needed." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
-                                <Button Grid.Column="2" Content="Get OBS Studio" Click="OpenObsBtn_Click" MinWidth="148" Padding="14,7" VerticalAlignment="Center"
-                                        Background="{DynamicResource SurfaceAltBrush}" Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"/>
+                                <Button Grid.Column="2" x:Name="BuiltInCamRegBtn" Content="Register Camera" Click="RegisterCamBtn_Click" MinWidth="148" Padding="14,7" VerticalAlignment="Center"
+                                        Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource AccentTextBrush}" BorderThickness="0" FontWeight="SemiBold"/>
                             </Grid>
 
                             <Grid Margin="0,0,0,12">

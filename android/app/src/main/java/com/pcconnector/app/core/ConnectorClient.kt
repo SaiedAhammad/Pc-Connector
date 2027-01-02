@@ -1076,6 +1076,16 @@ class ConnectorClient(
         }
     }
 
+    fun sendRecorderCommand(action: String, value: Boolean? = null) {
+        scope.launch {
+            val json = JSONObject().apply {
+                put("action", action)
+                if (value != null) put("value", value)
+            }
+            sendSafeJson(Protocol.TYPE_RECORDER_CONTROL, json)
+        }
+    }
+
     fun resolveUriMetadata(uri: Uri): Triple<String, Long, String> {
         var name = "file_${System.currentTimeMillis()}"
         var size = 0L

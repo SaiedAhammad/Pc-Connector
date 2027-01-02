@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -264,6 +266,74 @@ fun ToolsScreen(
                     onClick = { onSelectTool("stats") }
                 )
             }
+
+            // Compact shortcut for the built-in zero-driver PC Screen Recorder (keeps 3x2 grid intact)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (bn) "PC স্ক্রিন রেকর্ডার (ড্রাইভার ছাড়াই)" else "PC Screen Recorder (No Drivers)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (bn) "ল্যাপটপে ফ্লোটিং প্যানেল খুলে স্ক্রিন + সাউন্ড + মাইক + ক্যামেরা রেকর্ড করুন"
+                                else "Open draggable corner panel on PC & record screen, audio, mic & camera",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { client.sendRecorderCommand("show_panel") },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (bn) "প্যানেল" else "Panel", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { client.sendRecorderCommand("toggle_record") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Text(if (bn) "● রেকর্ড/থামান" else "● Rec/Stop", fontSize = 11.5.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { client.sendRecorderCommand("toggle_mic") },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(0.9f)
+                        ) {
+                            Text(if (bn) "মাইক" else "Mic", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { client.sendRecorderCommand("toggle_cam") },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(0.9f)
+                        ) {
+                            Text(if (bn) "ক্যামেরা" else "Cam", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -384,9 +454,9 @@ fun ToolsScreen(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = if (bn) {
-                                    "ফোনের নিজস্ব ক্যামেরা ও মাইক্রোফোন সরাসরি ল্যাপটপের ব্রাউজার, OBS Studio, VLC, Zoom বা Google Meet-এ ব্যবহার করুন।"
+                                    "ফোনের নিজস্ব ক্যামেরা সরাসরি ল্যাপটপের Zoom, Google Meet, Messenger ও Discord-এ “PC Connector Camera” হিসেবে ব্যবহার করুন (কোনো OBS লাগবে না)।"
                                 } else {
-                                    "Stream your phone camera & microphone wirelessly to your laptop browser, OBS Studio, VLC, Zoom, or Google Meet."
+                                    "Use your phone camera directly inside Zoom, Google Meet, Messenger & Discord as \"PC Connector Camera\" (no OBS needed)."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -485,13 +555,13 @@ fun ToolsScreen(
                                 )
                                 Text(
                                     text = if (bn) {
-                                        "• ক্যামেরা: OBS Studio-তে Browser Source হিসেবে লিংকটি বসিয়ে Start Virtual Camera চাপুন → Zoom-এ নাম উঠবে \"OBS Virtual Camera\"।\n" +
-                                            "• মাইক্রোফোন: VB-Cable ইনস্টল করে অডিও লিংকটি চালালে Zoom-এ নাম উঠবে \"CABLE Output (VB-Audio Virtual Cable)\"।\n" +
-                                            "• পরীক্ষা: ল্যাপটপের ব্রাউজারে উপরের ১ নম্বর লিংক খুললেই সাথে সাথে লাইভ ভিডিও দেখা যাবে!"
+                                        "• ক্যামেরা (কোনো OBS লাগবে না): ল্যাপটপের PC Connector অ্যাপে লাইভ প্রিভিউ চালু রাখুন → Zoom, Google Meet বা Messenger-এ ক্যামেরা লিস্টে নাম উঠবে \"PC Connector Camera\"।\n" +
+                                            "• মাইক্রোফোন (Zoom/Meet): শুধু বাইরের কল অ্যাপে ফোনের মাইক নিতে চাইলে VB-Cable লাগবে (Windows-এর নিজস্ব নিয়মের কারণে)।\n" +
+                                            "• পরীক্ষা: ল্যাপটপ অ্যাপেই সরাসরি প্রিভিউ দেখতে পারবেন, অথবা ১ নম্বর লিংক ব্রাউজারে খুলুন!"
                                     } else {
-                                        "• Camera: Add the video URL in OBS Studio → click Start Virtual Camera → select \"OBS Virtual Camera\" in Zoom/Meet.\n" +
-                                            "• Mic: Route the audio URL via VB-Cable → select \"CABLE Output (VB-Audio Virtual Cable)\" in Zoom/Meet.\n" +
-                                            "• Quick test: Open URL #1 in Chrome/Edge on your laptop to view the live feed immediately!"
+                                        "• Camera (No OBS needed): Start Phone Camera preview in PC Connector on Windows → pick \"PC Connector Camera\" in Zoom, Google Meet, or Messenger.\n" +
+                                            "• Mic (Zoom/Meet): Optional VB-Cable is only required by Windows for external call apps to list a virtual microphone.\n" +
+                                            "• Quick test: View live video directly inside the Windows PC Connector app or open URL #1 in Chrome/Edge!"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     lineHeight = 16.sp

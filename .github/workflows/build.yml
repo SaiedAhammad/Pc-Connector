@@ -200,6 +200,36 @@ jobs:
         run: |
           dotnet publish PCConnector.csproj -c Release -r win-x64 --self-contained true -p:Version="${{ needs.meta.outputs.version_name }}" -o ../publish
 
+      - name: Set up MSBuild for PC Connector Camera (DirectShow Virtual Webcam)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build & bundle "PC Connector Camera" DirectShow filter (no OBS needed!)
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/tshino/softcam.git _softcam
+          # Rename device friendly name from "DirectShow Softcam" to "PC Connector Camera"
+          Get-ChildItem -Path _softcam -Recurse -Include *.h,*.hpp,*.c,*.cpp,*.rc | ForEach-Object {
+            $txt = Get-Content $_.FullName -Raw
+            if ($txt -match 'DirectShow Softcam') {
+              $txt = $txt -replace 'DirectShow Softcam', 'PC Connector Camera'
+              Set-Content -Path $_.FullName -Value $txt -NoNewline -Encoding UTF8
+            }
+          }
+          $proj = Get-ChildItem -Path _softcam -Recurse -Filter "softcam.vcxproj" | Select-Object -First 1
+          if (-not $proj) {
+            throw "softcam.vcxproj not found in tshino/softcam"
+          }
+          msbuild $proj.FullName /t:Build /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
+          $dll = Get-ChildItem -Path _softcam -Recurse -Filter "softcam.dll" | Where-Object { $_.FullName -match 'x64' -and $_.FullName -match 'Release' } | Select-Object -First 1
+          if (-not $dll) {
+            $dll = Get-ChildItem -Path _softcam -Recurse -Filter "softcam.dll" | Select-Object -First 1
+          }
+          if (-not $dll) {
+            throw "softcam.dll was not produced by MSBuild"
+          }
+          Copy-Item $dll.FullName "windows/publish/softcam.dll" -Force
+          Write-Host "Bundled PC Connector Camera DLL from $($dll.FullName) -> windows/publish/softcam.dll"
+
       - name: Install Inno Setup (if missing)
         shell: pwsh
         run: |

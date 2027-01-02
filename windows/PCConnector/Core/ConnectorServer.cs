@@ -61,6 +61,7 @@ public sealed class ConnectorServer : IDisposable
     public Action<string>? OnBubbleCancel { get; set; }
     public Action? OnPairedDevicesChanged { get; set; }
     public Action? OnToolsStateChanged { get; set; }
+    public Action<string, bool?>? OnRecorderCommand { get; set; }
 
     public ConnectorServer(PairedDeviceStore store, TlsCertificateManager cert, GuestShareServer guestServer)
     {
@@ -608,6 +609,18 @@ public sealed class ConnectorServer : IDisposable
                         else
                             _audioStreamer.Stop();
                         OnToolsStateChanged?.Invoke();
+                        break;
+                    }
+
+                    case Protocol.TypeRecorderControl:
+                    {
+                        using var doc = frame.Value.AsJson();
+                        var r = doc.RootElement;
+                        string action = r.TryGetProperty("action", out var actEl) ? actEl.GetString() ?? "" : "";
+                        bool? value = r.TryGetProperty("value", out var valEl) && valEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                            ? valEl.GetBoolean()
+                            : null;
+                        OnRecorderCommand?.Invoke(action, value);
                         break;
                     }
 

@@ -138,8 +138,8 @@
       <div class="brand">
         <img src="./logo.svg" alt="PC Connector" />
         <div>
-          <h1>PC Connector — Admin Panel</h1>
-          <small>শুধু মালিকের জন্য সংরক্ষিত (সাইয়েদ আহম্মদ)</small>
+          <h1>PC Connector — Admin</h1>
+          <small>শুধুমাত্র অ্যাডমিনের জন্য</small>
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
@@ -156,23 +156,22 @@
       <div style="font-size:38px;margin-bottom:8px;">🔒</div>
       <h2 style="margin:0 0 8px;">অ্যাডমিন লগইন</h2>
       <p style="margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.55;">
-        এই প্যানেলটি Firebase Security Rules দিয়ে লক করা। শুধু অনুমোদিত মালিকের Gmail (<code>saiedahammad14@gmail.com</code>) দিয়ে ঢোকা যাবে।
+        শুধুমাত্র অ্যাডমিন — অন্য কারো জন্য নয়।
       </p>
       <button id="signInBtn" class="btn primary" style="width:100%;" type="button">Google দিয়ে লগইন করুন</button>
       <div id="authError" class="err hidden"></div>
       <div id="domainHint" class="hint hidden">
-        যদি <code>unauthorized-domain</code> এরর আসে, তাহলে Firebase Console → <b>Authentication → Settings → Authorized domains</b>-এ <code>saiedahammad.github.io</code> যোগ করে দিন।
+        এই ডোমেইনটি অনুমোদিত নয়। অনুগ্রহ করে অ্যাডমিন সেটিংস থেকে <code>saiedahammad.github.io</code> যোগ করুন।
       </div>
     </div>
 
     <div id="deniedBox" class="card center-box hidden">
       <div style="font-size:38px;margin-bottom:8px;">⛔</div>
       <h2 style="margin:0 0 8px;">অনুমতি নেই</h2>
-      <p style="margin:0 0 16px;font-size:13.5px;color:var(--muted);">
-        শুধুমাত্র <b>saiedahammad14@gmail.com</b> এই অ্যাডমিন প্যানেলে ঢুকতে পারবে।
+      <p style="margin:0 0 16px;font-size:13.5px;color:var(--muted);line-height:1.55;">
+        আপনার লগইন স্বয়ংক্রিয়ভাবে বাতিল করা হয়েছে। এই পেজটি অন্য কারো জন্য নয়।
       </p>
-      <p id="deniedEmail" style="font-size:12.5px;color:#fca5a5;margin:0 0 16px;"></p>
-      <button id="switchBtn" class="btn primary" type="button">অন্য অ্যাকাউন্ট দিয়ে চেষ্টা করুন</button>
+      <button id="switchBtn" class="btn primary" type="button">অ্যাডমিন অ্যাকাউন্ট দিয়ে চেষ্টা করুন</button>
     </div>
 
     <div id="panelBox" class="hidden">
@@ -243,7 +242,12 @@
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-    const ADMIN_EMAIL = "saiedahammad14@gmail.com";
+    const ADMIN_HASH = "87ad5e844e35a3c514212fb58606396bc0a3264ce074eca5220b953fa4df1fe4";
+    async function sha256Hex(text) {
+      const data = new TextEncoder().encode(text);
+      const buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
     const firebaseConfig = {
       projectId: "gen-lang-client-0312841821",
       appId: "1:911993563715:web:7828c36239b511e87342f6",
@@ -274,6 +278,7 @@
 
     let unsub = null;
     let allUsers = [];
+    let wasDenied = false;
 
     function showOnly(target) {
       [loadingBox, loginBox, deniedBox, panelBox].forEach((b) => b.classList.add("hidden"));
@@ -398,32 +403,44 @@
       }
     }
 
-    el("signInBtn").onclick = doLogin;
+    el("signInBtn").onclick = () => { wasDenied = false; doLogin(); };
     el("switchBtn").onclick = async () => {
+      wasDenied = false;
       await signOut(auth);
       await doLogin();
     };
     logoutBtn.onclick = async () => {
+      wasDenied = false;
       if (unsub) { unsub(); unsub = null; }
       await signOut(auth);
     };
 
-    onAuthStateChanged(auth, (user) => {
+    onAuthStateChanged(auth, async (user) => {
       if (unsub) { unsub(); unsub = null; }
       if (!user) {
         logoutBtn.classList.add("hidden");
-        showOnly(loginBox);
-        return;
-      }
-      logoutBtn.classList.remove("hidden");
-      const email = (user.email || "").toLowerCase();
-      if (!user.emailVerified || email !== ADMIN_EMAIL.toLowerCase()) {
-        el("deniedEmail").textContent = "লগইন করা অ্যাকাউন্ট: " + (user.email || "Unknown");
-        showOnly(deniedBox);
+        showOnly(wasDenied ? deniedBox : loginBox);
         return;
       }
 
-      el("ownerBadge").textContent = "লগইন: " + user.email;
+      const email = (user.email || "").trim().toLowerCase();
+      let isAdmin = false;
+      if (user.emailVerified && email) {
+        const digest = await sha256Hex(email);
+        isAdmin = digest === ADMIN_HASH;
+      }
+
+      if (!isAdmin) {
+        wasDenied = true;
+        logoutBtn.classList.add("hidden");
+        showOnly(deniedBox);
+        await signOut(auth);
+        return;
+      }
+
+      wasDenied = false;
+      logoutBtn.classList.remove("hidden");
+      el("ownerBadge").textContent = "অ্যাডমিন সক্রিয়";
       showOnly(panelBox);
       panelError.classList.add("hidden");
 

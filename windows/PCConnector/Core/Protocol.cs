@@ -80,6 +80,7 @@ public static class Protocol
     public const byte TypeAudioPcm = 0x56;
     public const byte TypeGamepadState = 0x57;
     public const byte TypeTabletPointer = 0x58;
+    public const byte TypeRecorderControl = 0x59;
 
     public readonly record struct Frame(byte Type, byte[] Payload)
     {

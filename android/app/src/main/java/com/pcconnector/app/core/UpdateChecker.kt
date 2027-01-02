@@ -7,12 +7,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
 import com.pcconnector.app.BuildConfig
 import com.pcconnector.app.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -144,6 +148,106 @@ object UpdateChecker {
             .build()
 
         runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    /**
+     * Downloads the latest APK directly into app cache and launches Android's
+     * native package installer so the app updates in-place with one tap.
+     */
+    suspend fun downloadAndInstallUpdate(
+        context: Context,
+        info: UpdateInfo,
+        onProgress: (Int) -> Unit
+    ): String? = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            withContext(Dispatchers.Main) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(permIntent) }
+            }
+            return@withContext "install_permission_required"
+        }
+
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val targetApk = File(updatesDir, "PCConnector-${info.latestVersion}.apk")
+        var currentUrl = info.downloadUrl
+
+        try {
+            var conn: HttpURLConnection? = null
+            var redirects = 0
+            while (redirects < 6) {
+                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 60000
+                    setRequestProperty("User-Agent", "PCConnector-Android")
+                }
+                c.connect()
+                val code = c.responseCode
+                if (code in 301..308) {
+                    val loc = c.getHeaderField("Location")
+                    c.disconnect()
+                    if (loc.isNullOrBlank()) break
+                    currentUrl = loc
+                    redirects++
+                    continue
+                }
+                conn = c
+                break
+            }
+
+            if (conn == null || conn.responseCode !in 200..299) {
+                val code = conn?.responseCode ?: -1
+                conn?.disconnect()
+                return@withContext "HTTP $code"
+            }
+
+            val total = conn.contentLengthLong
+            conn.inputStream.use { input ->
+                FileOutputStream(targetApk).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    var readTotal = 0L
+                    var lastPct = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        readTotal += n
+                        if (total > 0L) {
+                            val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) { onProgress(pct) }
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            conn.disconnect()
+
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                targetApk
+            )
+            withContext(Dispatchers.Main) {
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+            }
+            null
+        } catch (e: Exception) {
+            e.message ?: "Download failed"
+        }
     }
 
     private fun fetchJson(urlString: String): JSONObject? {

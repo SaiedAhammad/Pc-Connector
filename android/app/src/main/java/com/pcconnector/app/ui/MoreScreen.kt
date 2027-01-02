@@ -24,7 +24,14 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import com.pcconnector.app.BuildConfig
 import com.pcconnector.app.R
 import com.pcconnector.app.core.CreatorAttribution
+import com.pcconnector.app.core.UpdateChecker
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +61,9 @@ fun MoreScreen(
 ) {
     val context = LocalContext.current
     val bn = state.language == "bn"
+    val scope = rememberCoroutineScope()
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -168,10 +180,41 @@ fun MoreScreen(
 
                     if (info?.hasUpdate == true) {
                         Button(
-                            onClick = { CreatorAttribution.openExternalUrl(context, info.downloadUrl) },
+                            enabled = !downloadingUpdate,
+                            onClick = {
+                                downloadingUpdate = true
+                                downloadProgress = 0
+                                scope.launch {
+                                    val err = UpdateChecker.downloadAndInstallUpdate(context, info) { pct ->
+                                        downloadProgress = pct
+                                    }
+                                    downloadingUpdate = false
+                                    if (err == "install_permission_required") {
+                                        Toast.makeText(
+                                            context,
+                                            if (bn) "অনুগ্রহ করে এই অ্যাপের ‘Install unknown apps’ চালু করে আবার চাপ দিন।"
+                                            else "Allow 'Install unknown apps' for PC Connector, then tap Update again.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else if (err != null) {
+                                        Toast.makeText(
+                                            context,
+                                            if (bn) "ইন-অ্যাপ ডাউনলোড হয়নি ($err) — ব্রাউজারে খুলছি…" else "In-app download failed ($err) — opening browser…",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        CreatorAttribution.openExternalUrl(context, info.downloadUrl)
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (bn) "নতুন APK" else "Download")
+                            Text(
+                                if (downloadingUpdate) {
+                                    if (bn) "আপডেট $downloadProgress%" else "Updating $downloadProgress%"
+                                } else {
+                                    if (bn) "আপডেট করুন" else "Update Now"
+                                }
+                            )
                         }
                     }
                 }

@@ -25,10 +25,14 @@ public partial class MainWindow : Window
     private readonly ConnectorServer _server;
     private static readonly HttpClient CameraHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly BubbleDropOverlayWindow _bubbleOverlay;
+    private readonly ScreenRecorderService _recorder;
+    private readonly RecorderOverlayWindow _recorderOverlay;
+    private readonly VirtualCameraPublisher _virtualCam = new();
     private readonly DispatcherTimer _statsTimer;
     private CancellationTokenSource? _camCts;
     private int _camRotationDeg;
     private bool _camMirrored;
+    private bool _syncingRecorderUi;
     private int _activeNav = 0;
 
     public string CancelButtonLabel => Localization.Get(_store.Settings.Language, "cancel");
@@ -50,6 +54,26 @@ public partial class MainWindow : Window
         _guestServer = new GuestShareServer();
         _server = new ConnectorServer(_store, _cert, _guestServer);
         _bubbleOverlay = new BubbleDropOverlayWindow();
+        _recorder = new ScreenRecorderService();
+        _recorderOverlay = new RecorderOverlayWindow(_recorder, () => _store.Settings.Language);
+        _recorder.OnStateChanged = () => Dispatcher.BeginInvoke(RefreshRecorderUi);
+        _recorder.OnCameraFrame = bmp => _recorderOverlay.UpdateCameraFrame(bmp);
+        _recorder.OnRawCameraJpeg = jpeg =>
+        {
+            bool sendVcam = false;
+            try { sendVcam = Dispatcher.Invoke(() => SendToVirtualCamCheck.IsChecked == true); } catch { }
+            if (sendVcam)
+            {
+                _virtualCam.SendJpegFrame(jpeg, _camRotationDeg, _camMirrored);
+            }
+        };
+        _recorder.OnRecordingSaved = path => Dispatcher.BeginInvoke(() =>
+        {
+            bool bn = _store.Settings.Language == "bn";
+            RecorderLastSavedText.Text = bn
+                ? $"সেভ হয়েছে: {path}"
+                : $"Saved: {path}";
+        });
 
         AutoAcceptCheck.IsChecked = _store.Settings.AutoAcceptPairedPhones;
         AutoOpenFilesCheck.IsChecked = _store.Settings.AutoOpenReceivedFiles;
@@ -91,6 +115,7 @@ public partial class MainWindow : Window
             RefreshPairingVisuals();
         });
         _server.OnToolsStateChanged = () => Dispatcher.Invoke(UpdateToolsStatus);
+        _server.OnRecorderCommand = (action, value) => Dispatcher.BeginInvoke(() => HandleRemoteRecorderCommand(action, value));
 
         RefreshPairingVisuals();
         RefreshPairedDevices();
@@ -198,6 +223,26 @@ public partial class MainWindow : Window
             ? "গেমপ্যাড ও গ্রাফিক্স ট্যাবলেট: কোনো অতিরিক্ত ড্রাইভার ছাড়াই প্রস্তুত।"
             : "Gamepad & Graphics Tablet: Built-in zero-driver Windows SendInput ready.";
         DriversTitle.Text = bn ? "ঐচ্ছিক ফ্রি Windows 10/11 ভার্চুয়াল ড্রাইভার" : "Optional Free Windows 10/11 Virtual Drivers";
+        SendToVirtualCamCheck.Content = bn
+            ? "লাইভ ক্যামেরা সরাসরি “PC Connector Camera”-তে পাঠান (Zoom / Google Meet / Messenger — কোনো OBS লাগবে না)"
+            : "Feed live phone video to \"PC Connector Camera\" (Zoom / Google Meet / Messenger / Discord — no OBS needed)";
+        RegisterCamBtn.Content = bn ? "ক্যামেরা রেজিস্টার করুন" : "Register PC Connector Camera";
+        BuiltInCamDriverTitle.Text = bn ? "PC Connector Camera (অ্যাপের ভেতরেই বিল্ট-ইন — OBS লাগবে না!)" : "PC Connector Camera (Built-in — No OBS Needed!)";
+        BuiltInCamDriverDesc.Text = bn
+            ? "ইনস্টলার নিজেই Zoom, Google Meet, Messenger ও Discord-এ “PC Connector Camera” যোগ করে দেয়। না দেখালে পাশের বাটনে চাপ দিন।"
+            : "Auto-registered by Setup for Zoom, Google Meet, Messenger & Discord. Click to re-register if needed.";
+        BuiltInCamRegBtn.Content = bn ? "ক্যামেরা রেজিস্টার" : "Register Camera";
+        FloatingRecorderSidebarBtn.Content = bn ? "স্ক্রিন রেকর্ডার" : "Screen Recorder";
+        RecorderTitle.Text = bn ? "বিল্ট-ইন স্ক্রিন রেকর্ডার (ড্রাইভার ছাড়াই)" : "Built-in Screen Recorder (No Drivers Needed)";
+        RecorderDesc.Text = bn
+            ? "স্ক্রিন + পিসির সাউন্ড + মাইক (চাইলে চালু/বন্ধ) + ফোনের ক্যামেরা ওভারলে একসাথে রেকর্ড হয় — কোনো OBS বা VB-Cable লাগবে না।"
+            : "Records PC screen + system sound + toggleable Mic + optional live Phone Camera PiP — saves as playable .avi with zero external software.";
+        RecSysAudioCheck.Content = bn ? "PC-এর সাউন্ড রেকর্ড" : "Record PC System Sound";
+        RecMicCheck.Content = bn ? "মাইক্রোফোন (আমার কথা)" : "Record Microphone (My Voice)";
+        RecPhoneCamCheck.Content = bn ? "ফোনের ক্যামেরা ওভারলে" : "Include Phone Camera Overlay";
+        ShowRecorderPanelBtn.Content = bn ? "ফ্লোটিং কর্নার প্যানেল খুলুন" : "Open Floating Corner Panel";
+        OpenRecordingsFolderBtn.Content = bn ? "রেকর্ডিং ফোল্ডার" : "Open Recordings Folder";
+        RefreshRecorderUi();
         DisconnectBtn.Content = Localization.Get(l, "disconnect");
         GuideBtn.Content = bn ? "ব্যবহার নির্দেশনা" : "User Guide";
         UpdateBtn.Content = bn ? "আপডেট চেক" : "Check Update";
@@ -291,6 +336,10 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(CameraUrlInput.Text) && !string.IsNullOrWhiteSpace(_server.ConnectedDeviceIp))
             {
                 CameraUrlInput.Text = $"http://{_server.ConnectedDeviceIp}:4747/video";
+            }
+            if (!string.IsNullOrWhiteSpace(CameraUrlInput.Text))
+            {
+                _recorder.CameraUrl = CameraUrlInput.Text.Trim();
             }
             // Tuck pairing/QR away cleanly into Settings when connected!
             if (_activeNav == 3)
@@ -405,14 +454,28 @@ public partial class MainWindow : Window
                 var answer = MessageBox.Show(
                     this,
                     bn
-                        ? $"নতুন ভার্সন পাওয়া গেছে: v{info.LatestVersion}\n(বর্তমান: v{info.CurrentVersion})\n\nএখনই ডাউনলোড করবেন?"
-                        : $"New version available: v{info.LatestVersion}\n(Current: v{info.CurrentVersion})\n\nDownload now?",
+                        ? $"নতুন ভার্সন পাওয়া গেছে: v{info.LatestVersion}\n(বর্তমান: v{info.CurrentVersion})\n\nঅ্যাপের ভেতর থেকেই অটো ডাউনলোড ও আপডেট করবেন? (পুরোনো অ্যাপ আনইনস্টল করতে হবে না।)"
+                        : $"New version available: v{info.LatestVersion}\n(Current: v{info.CurrentVersion})\n\nDownload and update in-place now? (No need to uninstall first.)",
                     "PC Connector Update",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Information);
                 if (answer == MessageBoxResult.Yes)
                 {
-                    Process.Start(new ProcessStartInfo(info.DownloadUrl) { UseShellExecute = true });
+                    var progress = new Progress<int>(pct =>
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            UpdateBtn.Content = bn ? $"আপডেট হচ্ছে {pct}%" : $"Updating {pct}%";
+                        });
+                    });
+                    string? err = await UpdateChecker.DownloadAndLaunchUpdateAsync(info, progress);
+                    if (err == null)
+                    {
+                        Close();
+                        return;
+                    }
+                    UpdateBtn.Content = bn ? "আপডেট চেক" : "Check Update";
+                    MessageBox.Show(this, bn ? $"আপডেট নামাতে সমস্যা হয়েছে: {err}" : $"Update download failed: {err}", "PC Connector");
                 }
             }
             else
@@ -428,6 +491,7 @@ public partial class MainWindow : Window
         finally
         {
             UpdateBtn.IsEnabled = true;
+            UpdateBtn.Content = _store.Settings.Language == "bn" ? "আপডেট চেক" : "Check Update";
         }
     }
 
@@ -590,6 +654,7 @@ public partial class MainWindow : Window
         if (match.Success)
         {
             CameraUrlInput.Text = match.Value;
+            _recorder.CameraUrl = match.Value;
         }
     }
 
@@ -598,10 +663,147 @@ public partial class MainWindow : Window
         bool bn = _store.Settings.Language == "bn";
         CameraRotateTransform.Angle = _camRotationDeg;
         CameraFlipTransform.ScaleX = _camMirrored ? -1 : 1;
+        _recorder.CameraRotationDeg = _camRotationDeg;
+        _recorder.MirrorPhoneCamera = _camMirrored;
         CamRotateBtn.Content = bn ? $"↻ ৯০° ঘোরান ({_camRotationDeg}°)" : $"↻ Rotate 90° ({_camRotationDeg}°)";
         CamFlipBtn.Content = _camMirrored
             ? (bn ? "⇄ মিরর: চালু" : "⇄ Mirror: ON")
             : (bn ? "⇄ মিরর / ফ্লিপ" : "⇄ Mirror / Flip");
+    }
+
+    private void RefreshRecorderUi()
+    {
+        if (_recorder == null || _syncingRecorderUi) return;
+        _syncingRecorderUi = true;
+        try
+        {
+            bool bn = _store.Settings.Language == "bn";
+            RecSysAudioCheck.IsChecked = _recorder.RecordSystemAudio;
+            RecMicCheck.IsChecked = _recorder.RecordMic;
+            RecPhoneCamCheck.IsChecked = _recorder.IncludePhoneCamera;
+
+            if (_recorder.IsRecording)
+            {
+                RecorderStatusText.Text = bn ? "রেকর্ডিং চলছে ●" : "Recording ●";
+                RecorderStatusText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+                RecStartStopBtn.Content = bn ? "■ রেকর্ডিং থামান" : "■ Stop Recording";
+                RecStartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
+            }
+            else
+            {
+                RecorderStatusText.Text = string.IsNullOrWhiteSpace(_recorder.LastError)
+                    ? (bn ? "প্রস্তুত" : "Ready")
+                    : _recorder.LastError;
+                RecorderStatusText.Foreground = string.IsNullOrWhiteSpace(_recorder.LastError)
+                    ? (Brush)Application.Current.Resources["SuccessBrush"]
+                    : (Brush)Application.Current.Resources["DangerBrush"];
+                RecStartStopBtn.Content = bn ? "● রেকর্ড শুরু করুন" : "● Start Recording";
+                RecStartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            }
+            _recorderOverlay.RefreshUi();
+        }
+        finally
+        {
+            _syncingRecorderUi = false;
+        }
+    }
+
+    private void SyncRecorderCameraUrl()
+    {
+        string url = CameraUrlInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(_server.ConnectedDeviceIp))
+        {
+            url = $"http://{_server.ConnectedDeviceIp}:4747/video";
+            CameraUrlInput.Text = url;
+        }
+        _recorder.CameraUrl = url;
+    }
+
+    private void RecOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_recorder == null || _syncingRecorderUi) return;
+        SyncRecorderCameraUrl();
+        _recorder.RecordSystemAudio = RecSysAudioCheck.IsChecked == true;
+        _recorder.RecordMic = RecMicCheck.IsChecked == true;
+        _recorder.IncludePhoneCamera = RecPhoneCamCheck.IsChecked == true;
+        _recorderOverlay.RefreshUi();
+    }
+
+    private void RecStartStopBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SyncRecorderCameraUrl();
+        if (_recorder.IsRecording)
+        {
+            _recorder.Stop();
+        }
+        else
+        {
+            _recorder.Start();
+            if (!_recorderOverlay.IsVisible)
+            {
+                _recorderOverlay.Show();
+            }
+        }
+        RefreshRecorderUi();
+    }
+
+    private void ShowRecorderPanelBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SyncRecorderCameraUrl();
+        _recorderOverlay.RefreshUi();
+        if (!_recorderOverlay.IsVisible)
+        {
+            _recorderOverlay.Show();
+        }
+        _recorderOverlay.Activate();
+    }
+
+    private void OpenRecordingsFolderBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_recorder.OutputDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", _recorder.OutputDirectory) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void HandleRemoteRecorderCommand(string action, bool? value)
+    {
+        SyncRecorderCameraUrl();
+        switch (action.ToLowerInvariant())
+        {
+            case "show_panel":
+                if (!_recorderOverlay.IsVisible) _recorderOverlay.Show();
+                _recorderOverlay.Activate();
+                break;
+            case "start":
+                _recorder.Start();
+                if (!_recorderOverlay.IsVisible) _recorderOverlay.Show();
+                break;
+            case "stop":
+                _recorder.Stop();
+                break;
+            case "toggle_record":
+                if (_recorder.IsRecording) _recorder.Stop();
+                else
+                {
+                    _recorder.Start();
+                    if (!_recorderOverlay.IsVisible) _recorderOverlay.Show();
+                }
+                break;
+            case "toggle_mic":
+                _recorder.RecordMic = value ?? !_recorder.RecordMic;
+                break;
+            case "toggle_cam":
+                _recorder.IncludePhoneCamera = value ?? !_recorder.IncludePhoneCamera;
+                if (_recorder.IncludePhoneCamera && !_recorderOverlay.IsVisible) _recorderOverlay.Show();
+                break;
+            case "toggle_sys_audio":
+                _recorder.RecordSystemAudio = value ?? !_recorder.RecordSystemAudio;
+                break;
+        }
+        RefreshRecorderUi();
     }
 
     private void CamRotateBtn_Click(object sender, RoutedEventArgs e)
@@ -614,6 +816,28 @@ public partial class MainWindow : Window
     {
         _camMirrored = !_camMirrored;
         UpdateCamTransformLabels();
+    }
+
+    private void RegisterCamBtn_Click(object sender, RoutedEventArgs e)
+    {
+        bool bn = _store.Settings.Language == "bn";
+        bool ok = VirtualCameraPublisher.RegisterVirtualCamera(out string err);
+        if (ok)
+        {
+            MessageBox.Show(this,
+                bn
+                    ? "“PC Connector Camera” সফলভাবে চালু হয়েছে! এখন Zoom, Google Meet বা Messenger রিস্টার্ট করে ক্যামেরা লিস্ট থেকে “PC Connector Camera” বেছে নিন (কোনো OBS লাগবে না)।"
+                    : "\"PC Connector Camera\" registered successfully! Restart Zoom, Google Meet, or Messenger and select \"PC Connector Camera\" (no OBS needed).",
+                "PC Connector Camera", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            MessageBox.Show(this,
+                bn
+                    ? $"ক্যামেরা রেজিস্টার করা যায়নি:\n{err}"
+                    : $"Could not register PC Connector Camera:\n{err}",
+                "PC Connector Camera", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void CamOpenBrowserBtn_Click(object sender, RoutedEventArgs e)
@@ -739,6 +963,14 @@ public partial class MainWindow : Window
                             byte[] jpegBytes = frameBuf.ToArray();
                             inFrame = false;
                             frameBuf.SetLength(0);
+
+                            // Feed directly into "PC Connector Camera" DirectShow filter (Zoom / Meet / Messenger)
+                            bool sendVcam = false;
+                            try { sendVcam = Dispatcher.Invoke(() => SendToVirtualCamCheck.IsChecked == true); } catch { }
+                            if (sendVcam)
+                            {
+                                _virtualCam.SendJpegFrame(jpegBytes, _camRotationDeg, _camMirrored);
+                            }
 
                             try
                             {
@@ -882,6 +1114,9 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         StopCameraPreview();
+        _virtualCam.Dispose();
+        _recorder.Dispose();
+        _recorderOverlay.Close();
         _statsTimer.Stop();
         _bubbleOverlay.Close();
         _discovery.Dispose();

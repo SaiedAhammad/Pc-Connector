@@ -42,9 +42,12 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector Discovery (UDP 45820)"" dir=in action=allow protocol=UDP localport=45820"; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector TLS (TCP 45821)"" dir=in action=allow protocol=TCP localport=45821"; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PC Connector Guest Share (TCP 45823)"" dir=in action=allow protocol=TCP localport=45823"; Flags: runhidden waituntilterminated
+; Register built-in "PC Connector Camera" DirectShow virtual webcam (Zoom, Google Meet, Messenger, Discord ready — no OBS needed!)
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\softcam.dll"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{app}\softcam.dll'))
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\softcam.dll"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{app}\softcam.dll'))
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Discovery (UDP 45820)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector TLS (TCP 45821)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PC Connector Guest Share (TCP 45823)"""; Flags: runhidden waituntilterminated

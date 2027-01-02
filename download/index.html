@@ -135,6 +135,11 @@
     a.btn.primary:hover {
       background: var(--accent-dark);
     }
+    a.btn.disabled {
+      opacity: 0.45;
+      pointer-events: none;
+      cursor: not-allowed;
+    }
 
     /* Creator footer with circular photo + Dua request */
     .creator {
@@ -226,7 +231,7 @@
     </div>
     <div class="copy" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
       <span>© ২০২৭ সাইয়েদ আহম্মদ (Saied Ahammad) — সর্বস্বত্ব সংরক্ষিত</span>
-      <a href="./admin.html" title="Admin" style="color:var(--muted);opacity:0.28;text-decoration:none;font-size:13px;line-height:1;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='0.28'">&#128274;</a>
+      <a href="./admin.html" title="Admin Panel" aria-label="Admin Panel" style="color:var(--ok);opacity:0.78;text-decoration:none;font-size:15px;line-height:1;padding:2px 6px;border-radius:6px;border:1px solid rgba(56,189,248,0.28);background:rgba(56,189,248,0.08);" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.78'">&#128274;</a>
     </div>
   </main>
 
@@ -249,19 +254,35 @@
       var isAndroid = /Android/i.test(ua);
       var isWindows = /Windows/i.test(ua);
 
-      var AUTO_DL_KEY = "pcc_auto_downloaded_once";
+      var DL_VER_KEY = "pcc_downloaded_version";
 
-      function markDownloaded() {
+      function saveDownloadedVersion(ver) {
         try {
-          localStorage.setItem(AUTO_DL_KEY, "1");
+          if (ver && ver !== "Latest") {
+            localStorage.setItem(DL_VER_KEY, String(ver));
+          }
         } catch (e) {}
       }
 
-      function alreadyDownloaded() {
+      function getDownloadedVersion() {
         try {
-          return localStorage.getItem(AUTO_DL_KEY) === "1";
+          return localStorage.getItem(DL_VER_KEY) || "";
         } catch (e) {
-          return false;
+          return "";
+        }
+      }
+
+      function setButtonsDisabled(disabled) {
+        if (disabled) {
+          androidBtn.classList.add("disabled");
+          windowsBtn.classList.add("disabled");
+          androidBtn.setAttribute("aria-disabled", "true");
+          windowsBtn.setAttribute("aria-disabled", "true");
+        } else {
+          androidBtn.classList.remove("disabled");
+          windowsBtn.classList.remove("disabled");
+          androidBtn.removeAttribute("aria-disabled");
+          windowsBtn.removeAttribute("aria-disabled");
         }
       }
 
@@ -270,8 +291,8 @@
         windowsBtn.href = exeUrl;
         versionEl.textContent = label;
 
-        androidBtn.onclick = function () { markDownloaded(); };
-        windowsBtn.onclick = function () { markDownloaded(); };
+        androidBtn.onclick = function () { saveDownloadedVersion(label); };
+        windowsBtn.onclick = function () { saveDownloadedVersion(label); };
 
         if (isAndroid || isWindows) {
           var targetUrl = isAndroid ? apkUrl : exeUrl;
@@ -280,20 +301,33 @@
           if (isAndroid) androidBtn.classList.add("primary");
           else windowsBtn.classList.add("primary");
 
-          if (alreadyDownloaded()) {
+          var lastVer = getDownloadedVersion();
+          var isAlreadyThisVersion = label !== "Latest" && lastVer === String(label);
+
+          if (isAlreadyThisVersion) {
+            setButtonsDisabled(false);
             banner.classList.add("done");
-            statusTitle.textContent = "ইতিমধ্যেই ডাউনলোড হয়েছে ✓";
-            statusSub.textContent = "এই ব্রাউজারে আগে একবার অটো ডাউনলোড হয়েছে। নতুন ভার্সন (" + label + ") দরকার হলে নিচের বাটনে চাপ দিন।";
+            statusTitle.textContent = "এই আপডেটটি (" + label + ") ডাউনলোড হয়ে গেছে ✓";
+            statusSub.textContent = "নতুন আপডেট এলে আবার অটোমেটিক ডাউনলোড হবে। ফাইল মুছে গেলে বা আবার দরকার হলে নিচের বাটন থেকে নামিয়ে নিন।";
           } else {
+            setButtonsDisabled(true);
             banner.classList.remove("done");
-            statusTitle.textContent = "অটো ডাউনলোড হচ্ছে…";
-            statusSub.textContent = targetLabel + " (" + label + ") স্বয়ংক্রিয়ভাবে ডাউনলোড শুরু হচ্ছে। আর পরের বার অটো ডাউনলোড হবে না।";
-            markDownloaded();
+            statusTitle.textContent = "নতুন আপডেট (" + label + ") ডাউনলোড হচ্ছে…";
+            statusSub.textContent = targetLabel + " স্বয়ংক্রিয়ভাবে ডাউনলোড হচ্ছে — এখন নিচে থেকে আর ডাউনলোড করতে হবে না।";
+            saveDownloadedVersion(label);
             setTimeout(function () {
               window.location.href = targetUrl;
             }, 900);
+            // Re-enable buttons once download has safely started so users can re-download if the file gets deleted
+            setTimeout(function () {
+              setButtonsDisabled(false);
+              banner.classList.add("done");
+              statusTitle.textContent = "আপডেট (" + label + ") ডাউনলোড শুরু হয়েছে ✓";
+              statusSub.textContent = "এই ভার্সনটি আর অটো ডাউনলোড হবে না। কোনো কারণে ফাইল মুছে গেলে বা আবার লাগলে নিচের বাটনে চাপ দিয়ে নামাতে পারবেন।";
+            }, 6000);
           }
         } else {
+          setButtonsDisabled(false);
           banner.classList.add("done");
           subtitleEl.textContent = "আপনার ডিভাইস অনুযায়ী নিচের বাটন থেকে ডাউনলোড করুন।";
           statusTitle.textContent = "ডাউনলোডের জন্য প্রস্তুত";

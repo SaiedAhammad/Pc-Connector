@@ -71,6 +71,83 @@ public static class UpdateChecker
         }
     }
 
+    public static async Task<string?> DownloadAndLaunchUpdateAsync(
+        WindowsUpdateInfo info,
+        IProgress<int>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(info.DownloadUrl)) return "Missing download URL.";
+        try
+        {
+            using var dlClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            dlClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "PCConnector-Windows");
+
+            using var resp = await dlClient.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp.EnsureSuccessStatusCode();
+
+            long total = resp.Content.Headers.ContentLength ?? -1;
+            string ext = info.DownloadUrl.Contains(".zip", StringComparison.OrdinalIgnoreCase) ? ".zip" : ".exe";
+            string targetFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"PCConnector-Update-{info.LatestVersion}{ext}");
+
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = new System.IO.FileStream(targetFile, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.None))
+            {
+                var buffer = new byte[64 * 1024];
+                long readTotal = 0;
+                int lastPct = -1;
+                while (true)
+                {
+                    int n = await src.ReadAsync(buffer, ct);
+                    if (n <= 0) break;
+                    await dst.WriteAsync(buffer.AsMemory(0, n), ct);
+                    readTotal += n;
+                    if (total > 0)
+                    {
+                        int pct = (int)Math.Clamp(readTotal * 100 / total, 0, 100);
+                        if (pct != lastPct)
+                        {
+                            lastPct = pct;
+                            progress?.Report(pct);
+                        }
+                    }
+                }
+            }
+
+            if (ext == ".exe")
+            {
+                // Run Setup installer directly over the existing version (in-place update, no manual uninstall needed)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(targetFile)
+                {
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                // Portable zip fallback: wait for current app to exit, extract in-place, and relaunch
+                string appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+                string exePath = System.IO.Path.Combine(appDir, "PCConnector.exe");
+                string scriptPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pcconnector_apply_update.ps1");
+                string script =
+                    $"Start-Sleep -Seconds 2\n" +
+                    $"Expand-Archive -Path '{targetFile.Replace("'", "''")}' -DestinationPath '{appDir.Replace("'", "''")}' -Force\n" +
+                    $"Start-Process '{exePath.Replace("'", "''")}'\n";
+                await System.IO.File.WriteAllTextAsync(scriptPath, script, ct);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
     private static bool IsNewerVersion(string current, string latest)
     {
         var c = current.Split('.').Select(s => int.TryParse(s, out int n) ? n : 0).ToArray();

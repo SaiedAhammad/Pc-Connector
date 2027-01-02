@@ -82,6 +82,7 @@ object Protocol {
     const val TYPE_AUDIO_PCM: Byte = 0x56
     const val TYPE_GAMEPAD_STATE: Byte = 0x57
     const val TYPE_TABLET_POINTER: Byte = 0x58
+    const val TYPE_RECORDER_CONTROL: Byte = 0x59
 
     data class Frame(val type: Byte, val payload: ByteArray) {
         fun asJson(): JSONObject = if (payload.isEmpty()) {
