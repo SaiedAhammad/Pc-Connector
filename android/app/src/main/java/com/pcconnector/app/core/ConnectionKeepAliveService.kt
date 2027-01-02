@@ -109,12 +109,9 @@ class ConnectionKeepAliveService : Service() {
         runCatching {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
+                // Use calmer HIGH_PERF lock instead of constant LOW_LATENCY radio hammering on phone hotspots
+                @Suppress("DEPRECATION")
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 wifiLock = wm.createWifiLock(mode, "PCConnector::KeepAliveWifi").apply {
                     setReferenceCounted(false)
                 }

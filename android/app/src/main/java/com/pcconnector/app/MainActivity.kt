@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -93,7 +93,7 @@ import com.pcconnector.app.ui.WelcomeGuideDialog
 import com.pcconnector.app.ui.theme.PcConnectorTheme
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private lateinit var camMicStreamer: PhoneCameraMicStreamer
     private var pendingMediaPermissionAction: (() -> Unit)? = null
@@ -177,6 +177,19 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(currentGuideKey, showWelcomeGuide) {
                 if (!showWelcomeGuide && !viewModel.store.hasSeenTabGuide(currentGuideKey)) {
                     activeGuideKey = currentGuideKey
+                }
+            }
+
+            // Show the Fingerprint Wake guide popup once automatically right after pairing/connecting (same style as all other tab guides)
+            LaunchedEffect(state.phase, showWelcomeGuide, showLoginDialog, activeGuideKey) {
+                if (state.phase == ConnectionPhase.AUTHENTICATED &&
+                    !showWelcomeGuide &&
+                    !showLoginDialog &&
+                    activeGuideKey == null &&
+                    !viewModel.store.hasSeenTabGuide("fingerprint_wake") &&
+                    (viewModel.store.userAccountConfirmed || loginDismissedThisSession)
+                ) {
+                    activeGuideKey = "fingerprint_wake"
                 }
             }
 
@@ -308,6 +321,10 @@ class MainActivity : ComponentActivity() {
                                             onAddCustomShortcut = viewModel::addCustomShortcut,
                                             onRemoveCustomShortcut = viewModel::removeCustomShortcut,
                                             onPowerConfirmed = viewModel::sendPowerConfirmed,
+                                            onWakeTrusted = viewModel::wakePcWithLan,
+                                            onUpdateTrustedMac = viewModel::updateTrustedPcMac,
+                                            hasSeenWakeGuide = { viewModel.store.hasSeenTabGuide("fingerprint_wake") },
+                                            onOpenWakeGuide = { activeGuideKey = "fingerprint_wake" },
                                             onDisconnect = viewModel::disconnect
                                         )
 

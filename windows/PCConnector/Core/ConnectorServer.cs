@@ -86,7 +86,8 @@ public sealed class ConnectorServer : IDisposable
             ips = DiscoveryServer.GetLocalIPv4Addresses(),
             tlsPort = Protocol.TlsPort,
             pin = CurrentPin,
-            fingerprint = _cert.FingerprintSha256
+            fingerprint = _cert.FingerprintSha256,
+            macAddress = DiscoveryServer.GetPrimaryMacAddress()
         };
         return JsonSerializer.Serialize(payload);
     }
@@ -177,7 +178,8 @@ public sealed class ConnectorServer : IDisposable
                             pcName = Environment.MachineName,
                             paired = isPaired,
                             requiresPassword = _store.HasPassword,
-                            fingerprint = _cert.FingerprintSha256
+                            fingerprint = _cert.FingerprintSha256,
+                            macAddress = DiscoveryServer.GetPrimaryMacAddress()
                         }, ct);
                         break;
                     }

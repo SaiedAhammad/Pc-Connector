@@ -60,18 +60,41 @@ object AppGuides {
             titleBn = "কানেক্ট করার নিয়ম",
             titleEn = "How to Connect",
             stepsBn = listOf(
-                "১. ফোন আর ল্যাপটপ একই Wi-Fi বা মোবাইল হটস্পটে যুক্ত রাখুন।",
+                "১. ফোন আর ল্যাপটপ একই Wi-Fi, মোবাইল হটস্পট বা USB Tethering-এ যুক্ত রাখুন।",
                 "২. ল্যাপটপে PC Connector অ্যাপটি চালু করুন — সেখানে QR কোড ও ৬ সংখ্যার PIN দেখাবে।",
-                "৩. ফোনে ‘QR কোড স্ক্যান করে কানেক্ট করুন’ বাটনে চাপ দিয়ে ল্যাপটপের QR কোড স্ক্যান করুন (সবচেয়ে সহজ উপায়!)।",
+                "৩. ফোনে ‘QR কোড স্ক্যান করে কানেক্ট করুন’ বাটনে চাপ দিয়ে স্ক্যান করুন — এতে IP ও MAC ঠিকানা অটো-সেভ হয়ে যাবে।",
                 "৪. অথবা নিচে ল্যাপটপের নাম দেখালে ‘কানেক্ট’ চাপুন, কিংবা ল্যাপটপের IP নম্বর লিখে কানেক্ট করুন।",
-                "৫. একবার পেয়ার হয়ে গেলে পরের বার অটোমেটিক কানেক্ট হয়ে যাবে। কানেক্টিং আটকে গেলে ‘বাতিল’ বাটনে চাপ দিন।"
+                "৫. হটস্পট ডিস্টার্ব না হতে: ফোনের Hotspot auto-off বন্ধ রাখুন এবং ল্যাপটপের Device Manager → Wi-Fi অ্যাডাপ্টার → Power Management-এ ‘Allow the computer to turn off this device’ আনচেক করে দিন।"
             ),
             stepsEn = listOf(
-                "1. Keep your phone and laptop on the same Wi-Fi or phone hotspot.",
+                "1. Keep your phone and laptop on the same Wi-Fi, phone hotspot, or USB Tethering.",
                 "2. Open PC Connector on Windows to view the QR code and 6-digit PIN.",
-                "3. Tap 'Scan QR Code to Connect' on your phone for instant pairing.",
+                "3. Tap 'Scan QR Code to Connect' for instant pairing (saves both IP and MAC automatically).",
                 "4. Or pick your discovered PC from the list, or enter its IP manually.",
-                "5. Paired PCs reconnect automatically. Tap Cancel if connecting stalls."
+                "5. For stable hotspot use: disable phone hotspot auto-off, and uncheck 'Allow the computer to turn off this device' under Windows Device Manager → Wi-Fi → Power Management."
+            )
+        ),
+        GuideSection(
+            key = "fingerprint_wake",
+            titleBn = "ফিঙ্গারপ্রিন্ট Wake ও লক খোলার নিয়ম",
+            titleEn = "Fingerprint Wake & Unlock Guide",
+            stepsBn = listOf(
+                "১. QR স্ক্যান বা একবার কানেক্ট করলে ল্যাপটপের MAC ঠিকানা অটো-সেভ হয় (প্রয়োজনে Saved PC কার্ডের ‘MAC যোগ / বদল’ বাটনে নিজেও দিতে পারবেন; CMD-তে getmac লিখে দেখা যায়)।",
+                "২. ল্যাপটপ স্লিপ বা অফ থাকলে Saved PC কার্ডের ‘ফিঙ্গারপ্রিন্ট চালু / Wake’ বাটনে ট্যাপ করে ফিঙ্গারপ্রিন্ট দিন — Wake-on-LAN সিগন্যাল ল্যাপটপ চালু/জাগিয়ে দেবে এবং চালু হলেই অটো-কানেক্ট হবে।",
+                "৩. এজন্য ল্যাপটপের BIOS/UEFI এবং Network Adapter-এ Wake-on-LAN (Magic Packet) চালু থাকতে হবে।",
+                "৪. কানেক্ট থাকা অবস্থায় Remote Power Controls থেকে ‘ফিঙ্গারপ্রিন্ট Wake’ (স্লিপিং স্ক্রিন জাগাতে) ও ‘লক করুন’ ব্যবহার করা যাবে।",
+                "৫. স্লিপ থেকে সরাসরি ডেস্কটপ খুলতে: Windows Settings → Accounts → Sign-in options → ‘If you've been away, when should Windows require you to sign in again?’ → Never করে দিন।",
+                "৬. পাসওয়ার্ড/PIN রেখেও Win+L লক স্ক্রিন ফোন ফিঙ্গারপ্রিন্ট দিয়ে খুলতে চাইলে ল্যাপটপে আলাদাভাবে PC Bio Unlock বা Remote Fingerprint Unlock ইনস্টল করুন (Windows নিরাপত্তার কারণে সাধারণ অ্যাপ Win+L খুলতে পারে না)।",
+                "৭. অ্যাকাউন্ট ব্লক হলে কেউ নিজে থেকে খুলতে পারবে না — ব্লক স্ক্রিনে থাকা লিংকে অ্যাডমিনের সাথে যোগাযোগ করুন।"
+            ),
+            stepsEn = listOf(
+                "1. Pairing once auto-saves your laptop's MAC address (or tap 'Add/Edit MAC' on the Saved PC card; run 'getmac' in Windows CMD to check it).",
+                "2. While the laptop sleeps or is shut down, tap 'Fingerprint Wake PC' on the Saved PC card and scan your fingerprint to send a Wake-on-LAN magic packet and auto-reconnect once awake.",
+                "3. Enable Wake-on-LAN (Magic Packet) in your laptop's BIOS/UEFI and Network Adapter properties.",
+                "4. While connected, use 'Fingerprint Wake' (wake screen) and 'Lock PC' inside Remote Power Controls.",
+                "5. To open straight to desktop after sleep: Windows Settings → Accounts → Sign-in options → set 'If you've been away...' to Never.",
+                "6. To unlock a password/PIN Win+L screen using your phone fingerprint, install a tested Credential Provider app such as PC Bio Unlock or Remote Fingerprint Unlock alongside PC Connector.",
+                "7. If your app access is blocked, contact the admin via the links shown on the blocked screen."
             )
         ),
         GuideSection(
@@ -461,13 +484,13 @@ fun WelcomeGuideDialog(
                     fontWeight = FontWeight.Medium
                 )
                 val quickSteps = if (bn) listOf(
-                    "১. ফোন ও ল্যাপটপ একই Wi-Fi বা মোবাইল হটস্পটে যুক্ত রাখুন।",
-                    "২. ল্যাপটপে PC Connector খুলে ‘কানেক্ট’ ট্যাব থেকে QR কোড স্ক্যান করুন।",
-                    "৩. প্রতিটি ট্যাবে প্রথমবার ঢুকলে ছোট্ট বাংলা নির্দেশনা আসবে—আর উপরের ‘ইনফো’ বাটনে চাপলে বা সেটিংসের ‘ব্যবহার নির্দেশনা’ থেকে যেকোনো সময় দেখতে পারবেন।"
+                    "১. ফোন ও ল্যাপটপ একই Wi-Fi, হটস্পট বা USB Tethering-এ যুক্ত রাখুন।",
+                    "২. ল্যাপটপে PC Connector খুলে ‘কানেক্ট’ ট্যাব থেকে QR কোড স্ক্যান করুন (IP ও MAC অটো-সেভ হবে)।",
+                    "৩. ল্যাপটপ স্লিপ/অফ থাকলে Saved PC থেকে ‘ফিঙ্গারপ্রিন্ট চালু / Wake’ ব্যবহার করুন — এর সম্পূর্ণ নিয়ম সেটিংস → ‘ব্যবহার নির্দেশনা’তে দেওয়া আছে।"
                 ) else listOf(
-                    "1. Keep phone and PC on the same Wi-Fi or hotspot.",
-                    "2. Open PC Connector on Windows and scan the QR code from the Connect tab.",
-                    "3. Each tab shows a quick guide once—reopen anytime via the Info button or Settings → Instructions."
+                    "1. Keep phone and PC on the same Wi-Fi, hotspot, or USB Tethering.",
+                    "2. Open PC Connector on Windows and scan the QR code (saves IP & MAC automatically).",
+                    "3. Use 'Fingerprint Wake PC' on your Saved PC card anytime — full hotspot and Wake-on-LAN instructions live under Settings → Instructions."
                 )
                 quickSteps.forEach { line ->
                     Text(line, style = MaterialTheme.typography.bodySmall, lineHeight = 19.sp)

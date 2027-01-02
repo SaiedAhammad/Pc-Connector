@@ -50,6 +50,7 @@ public sealed class DiscoveryServer : IDisposable
                     ips = GetLocalIPv4Addresses(),
                     fingerprint = _cert.FingerprintSha256,
                     requiresPassword = _store.HasPassword,
+                    macAddress = GetPrimaryMacAddress(),
                     version = Protocol.Version
                 };
                 byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(replyObj));
@@ -64,6 +65,30 @@ public sealed class DiscoveryServer : IDisposable
                 // Ignore malformed packets or transient socket resets
             }
         }
+    }
+
+    public static string GetPrimaryMacAddress()
+    {
+        try
+        {
+            var candidates = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(ni => ni.OperationalStatus == OperationalStatus.Up)
+                .Where(ni => ni.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211)
+                .Select(ni => new { ni, bytes = ni.GetPhysicalAddress().GetAddressBytes() })
+                .Where(x => x.bytes.Length == 6 && x.bytes.Any(b => b != 0))
+                .OrderByDescending(x => x.ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
+                .ThenByDescending(x => x.ni.GetIPProperties().GatewayAddresses.Count > 0)
+                .FirstOrDefault();
+
+            if (candidates != null)
+            {
+                return string.Join(":", candidates.bytes.Select(b => b.ToString("X2")));
+            }
+        }
+        catch
+        {
+        }
+        return "";
     }
 
     public static List<string> GetLocalIPv4Addresses()

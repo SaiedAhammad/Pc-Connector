@@ -32,6 +32,15 @@ public static class SystemControl
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool LockWorkStation();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    private const uint ES_DISPLAY_REQUIRED = 0x00000002;
+
     private static void TapExtendedKey(byte vk)
     {
         keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
@@ -214,6 +223,13 @@ public static class SystemControl
                     return true;
                 case "sleep":
                     SetSuspendState(false, false, false);
+                    return true;
+                case "lock":
+                    return LockWorkStation();
+                case "wake":
+                    SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+                    InputInjector.MoveMouse(1, 0);
+                    InputInjector.MoveMouse(-1, 0);
                     return true;
                 default:
                     return false;

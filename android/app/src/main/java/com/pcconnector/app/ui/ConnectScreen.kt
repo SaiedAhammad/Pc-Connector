@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
@@ -50,8 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.pcconnector.app.core.BiometricHelper
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,11 +81,17 @@ fun ConnectScreen(
     onAddCustomShortcut: (String, List<String>) -> Unit,
     onRemoveCustomShortcut: (Int) -> Unit,
     onPowerConfirmed: (String) -> Unit,
+    onWakeTrusted: (TrustedPc, (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
+    onUpdateTrustedMac: (String, String, (Boolean) -> Unit) -> Unit = { _, _, cb -> cb(false) },
+    hasSeenWakeGuide: () -> Boolean = { true },
+    onOpenWakeGuide: () -> Unit = {},
     onDisconnect: () -> Unit
 ) {
     val bn = state.language == "bn"
+    val context = LocalContext.current
     val isConnected = state.phase == ConnectionPhase.AUTHENTICATED
     val scrollState = rememberScrollState()
+    var bioStatus by remember { mutableStateOf("") }
 
     // Deduplicate PCs so the active or paired PC never repeats across multiple cards
     val visibleDiscovered = remember(state.discoveredPcs, state.trustedPcs, state.activePcId, state.activeIp, isConnected) {
@@ -101,6 +110,7 @@ fun ConnectScreen(
     var newLabel by remember { mutableStateOf("") }
     var newKeyInput by remember { mutableStateOf("") }
     var pendingPowerAction by remember { mutableStateOf<String?>(null) }
+    var editingMacPc by remember { mutableStateOf<TrustedPc?>(null) }
     val selectedModifiers = remember { mutableStateListOf<String>() }
 
     Column(
@@ -221,25 +231,97 @@ fun ConnectScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(pc.pcName, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = pc.lastIp,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pc.pcName, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (pc.macAddress.isNotBlank()) "${pc.lastIp} • ${pc.macAddress}" else pc.lastIp,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(onClick = { onConnectTrusted(pc) }) {
+                                    Text(stringResource(R.string.connect))
+                                }
                             }
-                            Button(onClick = { onConnectTrusted(pc) }) {
-                                Text(stringResource(R.string.connect))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!hasSeenWakeGuide()) {
+                                            onOpenWakeGuide()
+                                        } else if (pc.macAddress.isBlank()) {
+                                            editingMacPc = pc
+                                        } else {
+                                            BiometricHelper.authenticate(
+                                                context = context,
+                                                title = if (bn) "ফিঙ্গারপ্রিন্ট Wake-on-LAN" else "Fingerprint Wake-on-LAN",
+                                                subtitle = if (bn) "ল্যাপটপ চালু/জাগাতে ফিঙ্গারপ্রিন্ট দিন" else "Touch sensor to wake laptop",
+                                                onSuccess = {
+                                                    onWakeTrusted(pc) { sent ->
+                                                        bioStatus = if (sent) {
+                                                            if (bn) "Wake সিগন্যাল পাঠানো হয়েছে! ল্যাপটপ চালু হলে অটো-কানেক্ট হবে ✓"
+                                                            else "Wake signal sent! Will auto-connect once laptop wakes ✓"
+                                                        } else {
+                                                            if (bn) "Wake সিগন্যাল পাঠানো যায়নি — MAC ঠিকানা চেক করুন"
+                                                            else "Could not send Wake packet — check MAC address"
+                                                        }
+                                                    }
+                                                },
+                                                onError = { bioStatus = it }
+                                            )
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1.4f)
+                                ) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (bn) "ফিঙ্গারপ্রিন্ট চালু / Wake" else "Fingerprint Wake PC",
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { editingMacPc = pc },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (pc.macAddress.isBlank()) {
+                                            if (bn) "MAC যোগ" else "Add MAC"
+                                        } else {
+                                            if (bn) "MAC" else "MAC"
+                                        },
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onOpenWakeGuide,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (bn) "নিয়ম" else "Guide",
+                                        fontSize = 11.5.sp
+                                    )
+                                }
                             }
                         }
                     }
+                }
+                if (bioStatus.isNotBlank()) {
+                    Text(
+                        text = bioStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
@@ -620,6 +702,59 @@ fun ConnectScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = {
+                                if (!hasSeenWakeGuide()) {
+                                    onOpenWakeGuide()
+                                } else {
+                                    BiometricHelper.authenticate(
+                                        context = context,
+                                        title = if (bn) "ফিঙ্গারপ্রিন্ট যাচাই" else "Fingerprint Verification",
+                                        subtitle = if (bn) "ল্যাপটপ স্ক্রিন জাগাতে ফিঙ্গারপ্রিন্ট দিন" else "Touch sensor to wake laptop screen",
+                                        onSuccess = {
+                                            onPowerConfirmed("wake")
+                                            bioStatus = if (bn) "ল্যাপটপ স্ক্রিন জাগানো হয়েছে ✓" else "Laptop display woken ✓"
+                                        },
+                                        onError = { bioStatus = it }
+                                    )
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1.25f)
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (bn) "ফিঙ্গারপ্রিন্ট Wake" else "Fingerprint Wake", fontSize = 11.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                BiometricHelper.authenticate(
+                                    context = context,
+                                    title = if (bn) "ফিঙ্গারপ্রিন্ট যাচাই" else "Fingerprint Verification",
+                                    subtitle = if (bn) "ল্যাপটপ লক করতে ফিঙ্গারপ্রিন্ট দিন" else "Touch sensor to lock laptop",
+                                    onSuccess = {
+                                        onPowerConfirmed("lock")
+                                        bioStatus = if (bn) "ল্যাপটপ লক করা হয়েছে ✓" else "Laptop locked ✓"
+                                    },
+                                    onError = { bioStatus = it }
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (bn) "লক করুন" else "Lock PC", fontSize = 11.5.sp)
+                        }
+                    }
+                    if (bioStatus.isNotBlank()) {
+                        Text(
+                            text = bioStatus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
                             onClick = { pendingPowerAction = "sleep" },
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
@@ -629,7 +764,7 @@ fun ConnectScreen(
                             onClick = { pendingPowerAction = "logoff" },
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
-                        ) { Text(if (bn) "লক/লগঅফ" else "Lock", fontSize = 12.sp) }
+                        ) { Text(if (bn) "লগঅফ" else "Sign Out", fontSize = 12.sp) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
@@ -761,6 +896,62 @@ fun ConnectScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingPowerAction = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    editingMacPc?.let { pc ->
+        var macInput by remember(pc.pcId) { mutableStateOf(pc.macAddress) }
+        var macError by remember(pc.pcId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { editingMacPc = null },
+            title = { Text(if (bn) "ল্যাপটপের MAC ঠিকানা (Wake-on-LAN)" else "Laptop MAC Address (Wake-on-LAN)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (bn) {
+                            "ল্যাপটপ বন্ধ বা স্লিপ থাকা অবস্থায় চালু করতে MAC ঠিকানা দরকার। কানেক্ট থাকা অবস্থায় এটি অটো-সেভ হয়, অথবা CMD-তে getmac লিখে দেখুন।"
+                        } else {
+                            "Required to send Wake-on-LAN packets while your laptop sleeps or is shut down. Auto-saved when connected, or run 'getmac' in CMD."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = macInput,
+                        onValueChange = {
+                            macInput = it
+                            macError = ""
+                        },
+                        placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (macError.isNotBlank()) {
+                        Text(macError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateTrustedMac(pc.pcId, macInput) { ok ->
+                            if (ok) {
+                                bioStatus = if (bn) "MAC ঠিকানা সেভ হয়েছে ✓" else "MAC address saved ✓"
+                                editingMacPc = null
+                            } else {
+                                macError = if (bn) "সঠিক MAC ঠিকানা দিন (যেমন AA:BB:CC:DD:EE:FF)" else "Enter a valid MAC (e.g. AA:BB:CC:DD:EE:FF)"
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (bn) "সেভ করুন" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMacPc = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }

@@ -17,6 +17,7 @@ import com.pcconnector.app.core.TransferItem
 import com.pcconnector.app.core.TrustedPc
 import com.pcconnector.app.core.UpdateChecker
 import com.pcconnector.app.core.UpdateInfo
+import com.pcconnector.app.core.WakeOnLanHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -292,8 +293,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var latestManualIp = _state.value.manualIp
             for (pc in found) {
                 val match = trustedList.firstOrNull { it.pcId == pc.pcId }
-                if (match != null && match.lastIp != pc.ip) {
-                    store.saveTrustedPc(match.copy(lastIp = pc.ip, pcName = pc.pcName, tlsPort = pc.tlsPort))
+                val newMac = pc.macAddress.ifBlank { match?.macAddress.orEmpty() }
+                if (match != null && (match.lastIp != pc.ip || match.macAddress != newMac)) {
+                    store.saveTrustedPc(
+                        match.copy(
+                            lastIp = pc.ip,
+                            pcName = pc.pcName,
+                            tlsPort = pc.tlsPort,
+                            macAddress = newMac
+                        )
+                    )
                     store.lastManualIp = pc.ip
                     latestManualIp = pc.ip
                     updatedTrusted = true
@@ -448,6 +457,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun forgetPc(pcId: String) {
         store.removeTrustedPc(pcId)
         _state.update { it.copy(trustedPcs = store.getTrustedPcs()) }
+    }
+
+    fun updateTrustedPcMac(pcId: String, rawMac: String, onDone: (Boolean) -> Unit = {}) {
+        val normalized = WakeOnLanHelper.normalizeMac(rawMac)
+        if (normalized.isBlank()) {
+            onDone(false)
+            return
+        }
+        val existing = store.getTrustedPcById(pcId) ?: run {
+            onDone(false)
+            return
+        }
+        store.saveTrustedPc(existing.copy(macAddress = normalized))
+        _state.update { it.copy(trustedPcs = store.getTrustedPcs()) }
+        onDone(true)
+    }
+
+    fun wakePcWithLan(pc: TrustedPc, onResult: (Boolean) -> Unit) {
+        userManuallyDisconnected = false
+        viewModelScope.launch {
+            val ok = WakeOnLanHelper.sendMagicPacket(pc.macAddress, pc.lastIp)
+            onResult(ok)
+            if (ok) {
+                delay(1_200L)
+                if (!userManuallyDisconnected && _state.value.phase == ConnectionPhase.DISCONNECTED) {
+                    scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = true)
+                    scheduleReconnectBackoff()
+                }
+            }
+        }
     }
 
     fun setLeftHandedMouse(enabled: Boolean) {

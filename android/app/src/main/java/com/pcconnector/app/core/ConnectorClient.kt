@@ -127,6 +127,8 @@ class ConnectorClient(
         private set
     @Volatile var currentFingerprint: String = ""
         private set
+    @Volatile var connectedMacAddress: String = ""
+        private set
     @Volatile private var pendingExpectedFingerprint: String? = null
 
     private data class IncomingFile(
@@ -774,14 +776,19 @@ class ConnectorClient(
                 val pcName = json.optString("pcName", "Windows PC")
                 val requiresPassword = json.optBoolean("requiresPassword", false)
                 val fp = Protocol.normalizeFingerprint(json.optString("fingerprint", currentFingerprint))
+                val mac = WakeOnLanHelper.normalizeMac(json.optString("macAddress", ""))
                 connectedPcId = pcId
                 connectedPcName = pcName
+                if (mac.isNotBlank()) connectedMacAddress = mac
 
                 val trusted = store.getTrustedPcById(pcId)
                 if (trusted != null && trusted.fingerprint != fp) {
                     disconnect(silent = true)
                     onEvent(ConnectionEvent.Disconnected("Security alert: PC certificate changed! Forget and re-pair if you reinstalled Windows."))
                     return
+                }
+                if (trusted != null && mac.isNotBlank() && trusted.macAddress != mac) {
+                    store.saveTrustedPc(trusted.copy(macAddress = mac, lastIp = connectedIp, pcName = pcName))
                 }
 
                 onEvent(
@@ -815,7 +822,8 @@ class ConnectorClient(
                             tlsPort = Protocol.TLS_PORT,
                             fingerprint = fp,
                             token = token,
-                            pairedAtMs = System.currentTimeMillis()
+                            pairedAtMs = System.currentTimeMillis(),
+                            macAddress = connectedMacAddress
                         )
                     )
                     onEvent(ConnectionEvent.PairResult(true, "ok", fp))

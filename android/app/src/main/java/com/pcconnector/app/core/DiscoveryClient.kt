@@ -19,7 +19,8 @@ data class DiscoveredPc(
     val tlsPort: Int,
     val fingerprint: String,
     val requiresPassword: Boolean,
-    val allIps: List<String>
+    val allIps: List<String>,
+    val macAddress: String = ""
 )
 
 class DiscoveryClient(private val context: Context) {
@@ -53,12 +54,18 @@ class DiscoveryClient(private val context: Context) {
                     targets.add(InetAddress.getByName("255.255.255.255"))
                     collectSubnetBroadcasts(targets)
 
-                    for (target in targets) {
-                        try {
-                            val packet = DatagramPacket(reqBytes, reqBytes.size, target, Protocol.DISCOVERY_PORT)
-                            socket.send(packet)
-                        } catch (_: Exception) {
-                            // Ignore unreachable interface broadcast errors (e.g. cellular data)
+                    // Send 2 gentle bursts so noisy phone hotspot links never drop the discover packet
+                    repeat(2) { attempt ->
+                        for (target in targets) {
+                            try {
+                                val packet = DatagramPacket(reqBytes, reqBytes.size, target, Protocol.DISCOVERY_PORT)
+                                socket.send(packet)
+                            } catch (_: Exception) {
+                                // Ignore unreachable interface broadcast errors (e.g. cellular data)
+                            }
+                        }
+                        if (attempt == 0) {
+                            runCatching { Thread.sleep(160L) }
                         }
                     }
 
@@ -76,6 +83,7 @@ class DiscoveryClient(private val context: Context) {
                                 val tlsPort = json.optInt("tlsPort", Protocol.TLS_PORT)
                                 val fp = json.optString("fingerprint", "")
                                 val requiresPassword = json.optBoolean("requiresPassword", false)
+                                val macAddress = WakeOnLanHelper.normalizeMac(json.optString("macAddress", ""))
                                 val ipsArray = json.optJSONArray("ips")
                                 val allIps = mutableListOf<String>()
                                 if (ipsArray != null) {
@@ -92,7 +100,8 @@ class DiscoveryClient(private val context: Context) {
                                         tlsPort = tlsPort,
                                         fingerprint = Protocol.normalizeFingerprint(fp),
                                         requiresPassword = requiresPassword,
-                                        allIps = allIps.ifEmpty { listOf(senderIp) }
+                                        allIps = allIps.ifEmpty { listOf(senderIp) },
+                                        macAddress = macAddress
                                     )
                                 }
                             }

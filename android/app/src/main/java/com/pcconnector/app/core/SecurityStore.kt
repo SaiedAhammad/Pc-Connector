@@ -13,7 +13,8 @@ data class TrustedPc(
     val tlsPort: Int,
     val fingerprint: String,
     val token: String,
-    val pairedAtMs: Long
+    val pairedAtMs: Long,
+    val macAddress: String = ""
 )
 
 class SecurityStore(context: Context) {
@@ -91,7 +92,7 @@ class SecurityStore(context: Context) {
     fun resetAllGuides() {
         val editor = prefs.edit()
         editor.putBoolean("seen_welcome_guide_v1", false)
-        listOf("connect", "input", "files", "remote", "tools", "settings").forEach {
+        listOf("connect", "input", "files", "remote", "tools", "settings", "fingerprint_wake").forEach {
             editor.putBoolean("seen_tab_guide_$it", false)
         }
         editor.commit()
@@ -115,7 +116,8 @@ class SecurityStore(context: Context) {
                     tlsPort = o.optInt("tlsPort", Protocol.TLS_PORT),
                     fingerprint = Protocol.normalizeFingerprint(o.optString("fingerprint")),
                     token = o.optString("token"),
-                    pairedAtMs = o.optLong("pairedAtMs", 0L)
+                    pairedAtMs = o.optLong("pairedAtMs", 0L),
+                    macAddress = WakeOnLanHelper.normalizeMac(o.optString("macAddress", ""))
                 )
             )
         }
@@ -216,6 +218,7 @@ class SecurityStore(context: Context) {
                     put("fingerprint", Protocol.normalizeFingerprint(pc.fingerprint))
                     put("token", pc.token)
                     put("pairedAtMs", pc.pairedAtMs)
+                    put("macAddress", WakeOnLanHelper.normalizeMac(pc.macAddress))
                 }
             )
         }
