@@ -288,11 +288,49 @@ fun ToolsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (bn) "ল্যাপটপে ফ্লোটিং প্যানেল খুলে স্ক্রিন + সাউন্ড + মাইক + ক্যামেরা রেকর্ড করুন"
-                                else "Open draggable corner panel on PC & record screen, audio, mic & camera",
+                                text = if (bn) "ফ্লোটিং প্যানেল রেকর্ডের ভিতরে উঠবে না — বিরতি/চালু করে একই ভিডিও সেভ করুন"
+                                else "Floating panel stays hidden from video — pause/resume and end to save",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(
+                            onClick = { client.sendRecorderCommand("start") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (bn) "● শুরু" else "● Start", fontSize = 11.5.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { client.sendRecorderCommand("toggle_pause") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFD97706),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Text(if (bn) "❚❚/▶ বিরতি" else "❚❚/▶ Pause", fontSize = 11.5.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { client.sendRecorderCommand("end") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF991B1B),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (bn) "■ শেষ" else "■ End", fontSize = 11.5.sp, maxLines = 1, fontWeight = FontWeight.Bold)
                         }
                     }
                     Row(
@@ -306,28 +344,17 @@ fun ToolsScreen(
                         ) {
                             Text(if (bn) "প্যানেল" else "Panel", fontSize = 11.5.sp, maxLines = 1)
                         }
-                        Button(
-                            onClick = { client.sendRecorderCommand("toggle_record") },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFDC2626),
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1.2f)
-                        ) {
-                            Text(if (bn) "● রেকর্ড/থামান" else "● Rec/Stop", fontSize = 11.5.sp, maxLines = 1, fontWeight = FontWeight.Bold)
-                        }
                         OutlinedButton(
                             onClick = { client.sendRecorderCommand("toggle_mic") },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(0.9f)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Text(if (bn) "মাইক" else "Mic", fontSize = 11.5.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { client.sendRecorderCommand("toggle_cam") },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(0.9f)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Text(if (bn) "ক্যামেরা" else "Cam", fontSize = 11.5.sp, maxLines = 1)
                         }

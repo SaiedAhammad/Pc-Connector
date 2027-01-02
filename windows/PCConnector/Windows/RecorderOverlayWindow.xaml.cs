@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -11,15 +13,38 @@ namespace PCConnector.Windows;
 
 public partial class RecorderOverlayWindow : Window
 {
+    // Windows 10 2004+ (build 19041+) & Windows 11: window stays 100% visible to user on screen,
+    // completely invisible inside recorded video, screenshots, and screen shares (no black box).
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
     private readonly ScreenRecorderService _recorder;
     private readonly DispatcherTimer _timer;
-    private Func<string> _languageProvider;
+    private readonly Func<string> _languageProvider;
+    private readonly Action? _onStartRequested;
+    private bool _hasInitialPosition;
 
-    public RecorderOverlayWindow(ScreenRecorderService recorder, Func<string> languageProvider)
+    public bool IsExcludedFromCapture { get; private set; }
+
+    public RecorderOverlayWindow(ScreenRecorderService recorder, Func<string> languageProvider, Action? onStartRequested = null)
     {
         InitializeComponent();
         _recorder = recorder;
         _languageProvider = languageProvider;
+        _onStartRequested = onStartRequested;
+
+        Loaded += (_, _) =>
+        {
+            ApplyCaptureExclusion();
+            if (!_hasInitialPosition)
+            {
+                _hasInitialPosition = true;
+                PositionTopRight();
+            }
+            RefreshUi();
+        };
 
         PositionTopRight();
 
@@ -30,10 +55,33 @@ public partial class RecorderOverlayWindow : Window
         RefreshUi();
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyCaptureExclusion();
+    }
+
+    private void ApplyCaptureExclusion()
+    {
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                IsExcludedFromCapture = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
+        }
+        catch
+        {
+            IsExcludedFromCapture = false;
+        }
+    }
+
     public void PositionTopRight()
     {
         var work = SystemParameters.WorkArea;
-        Left = Math.Max(work.Left + 12, work.Right - Width - 20);
+        double w = ActualWidth > 10 ? ActualWidth : (double.IsNaN(Width) ? 450 : Width);
+        Left = Math.Max(work.Left + 12, work.Right - w - 20);
         Top = work.Top + 20;
     }
 
@@ -58,6 +106,15 @@ public partial class RecorderOverlayWindow : Window
     {
         bool bn = _languageProvider() == "bn";
         bool rec = _recorder.IsRecording;
+        bool paused = rec && _recorder.IsPaused;
+
+        GripIcon.ToolTip = IsExcludedFromCapture
+            ? (bn
+                ? "টেনে যেকোনো জায়গায় রাখুন — এই প্যানেল রেকর্ডের ভেতরে দেখা যাবে না (শুধু আপনিই দেখবেন)"
+                : "Drag to move anywhere — hidden from recorded video (visible only to you)")
+            : (bn
+                ? "টেনে যেকোনো জায়গায় রাখুন (রেকর্ড থেকে লুকাতে Windows 10 2004+ বা Windows 11 প্রয়োজন)"
+                : "Drag to move anywhere (hide-from-capture requires Windows 10 2004+ or Windows 11)");
 
         if (rec)
         {
@@ -65,18 +122,42 @@ public partial class RecorderOverlayWindow : Window
             TimerText.Text = e.TotalHours >= 1
                 ? $"{(int)e.TotalHours:00}:{e.Minutes:00}:{e.Seconds:00}"
                 : $"{e.Minutes:00}:{e.Seconds:00}";
-            RecDot.Fill = (e.Milliseconds / 500) % 2 == 0
-                ? new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44))
-                : new SolidColorBrush(Color.FromRgb(0x7F, 0x1D, 0x1D));
-            RecToggleBtn.Content = bn ? "■ থামান" : "■ STOP";
-            RecToggleBtn.Background = new SolidColorBrush(Color.FromRgb(0xB9, 0x1C, 0x1C));
+
+            RecStartBtn.Visibility = Visibility.Collapsed;
+            RecPauseResumeBtn.Visibility = Visibility.Visible;
+            RecEndBtn.Visibility = Visibility.Visible;
+            RecEndBtn.Content = bn ? "■ শেষ" : "■ End";
+            RecEndBtn.ToolTip = bn ? "রেকর্ডিং শেষ করে সেভ করুন" : "End and Save Recording";
+
+            if (paused)
+            {
+                RecDot.Fill = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+                TimerText.Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D));
+                RecPauseResumeBtn.Content = bn ? "▶ চালু" : "▶ Resume";
+                RecPauseResumeBtn.Background = new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
+                RecPauseResumeBtn.ToolTip = bn ? "এখান থেকেই রেকর্ডিং আবার চালু করুন" : "Resume Recording from here";
+            }
+            else
+            {
+                RecDot.Fill = (e.Milliseconds / 500) % 2 == 0
+                    ? new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44))
+                    : new SolidColorBrush(Color.FromRgb(0x7F, 0x1D, 0x1D));
+                TimerText.Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
+                RecPauseResumeBtn.Content = bn ? "❚❚ বিরতি" : "❚❚ Pause";
+                RecPauseResumeBtn.Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
+                RecPauseResumeBtn.ToolTip = bn ? "রেকর্ডিং এখানে থামান (সেভ হবে না)" : "Pause Recording (keeps same video open)";
+            }
         }
         else
         {
             TimerText.Text = "00:00";
+            TimerText.Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
             RecDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-            RecToggleBtn.Content = bn ? "● রেকর্ড" : "● REC";
-            RecToggleBtn.Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            RecStartBtn.Visibility = Visibility.Visible;
+            RecStartBtn.Content = bn ? "● রেকর্ড" : "● REC";
+            RecStartBtn.ToolTip = bn ? "রেকর্ডিং শুরু করুন" : "Start Recording";
+            RecPauseResumeBtn.Visibility = Visibility.Collapsed;
+            RecEndBtn.Visibility = Visibility.Collapsed;
         }
 
         SysAudioBtn.Background = _recorder.RecordSystemAudio
@@ -85,6 +166,13 @@ public partial class RecorderOverlayWindow : Window
         SysAudioBtn.Foreground = _recorder.RecordSystemAudio
             ? Brushes.White
             : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+        SysAudioBtn.ToolTip = _recorder.RecordSystemAudio
+            ? (bn
+                ? "স্ক্রিন/অ্যাপ সাউন্ড রেকর্ড চালু (ল্যাপটপ মিউট রাখলেও সাউন্ড রেকর্ড হবে)"
+                : "Screen/App audio recording ON (keeps recording even if laptop speakers are muted)")
+            : (bn
+                ? "স্ক্রিন/অ্যাপ সাউন্ড রেকর্ড বন্ধ"
+                : "Screen/App audio recording OFF");
 
         MicBtn.Background = _recorder.RecordMic
             ? new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81))
@@ -112,10 +200,28 @@ public partial class RecorderOverlayWindow : Window
         }
     }
 
-    private void RecToggleBtn_Click(object sender, RoutedEventArgs e)
+    private void RecStartBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_recorder.IsRecording) _recorder.Stop();
-        else _recorder.Start();
+        if (_onStartRequested != null)
+        {
+            _onStartRequested();
+        }
+        else
+        {
+            _recorder.Start();
+        }
+        RefreshUi();
+    }
+
+    private void RecPauseResumeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _recorder.TogglePause();
+        RefreshUi();
+    }
+
+    private void RecEndBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _recorder.Stop();
         RefreshUi();
     }
 

@@ -12,10 +12,28 @@ using NAudio.Wave;
 
 namespace PCConnector.Core;
 
+public enum RecordingMode
+{
+    FullScreen = 0,
+    SingleWindow = 1,
+    Region = 2
+}
+
+public sealed class RecordingTarget
+{
+    public RecordingMode Mode { get; init; } = RecordingMode.FullScreen;
+    public IntPtr WindowHandle { get; init; }
+    public uint ProcessId { get; init; }
+    public string WindowTitle { get; init; } = "";
+    public Rectangle Region { get; init; }
+    public string DisplayName { get; init; } = "Full Screen";
+}
+
 /// <summary>
 /// Built-in zero-driver Windows screen recorder.
-/// Records the screen as MJPEG + mixed PCM audio (System Sound + Microphone)
-/// into a standard playable .avi file, with optional live Phone Camera PiP overlay.
+/// Supports Full Screen, Single App Window (even behind other apps), and Selected Region modes.
+/// Uses Windows Per-Process Audio Loopback (mute-safe, single-app capable on Win 10 20348+ / Win 11)
+/// with automatic fallback to WASAPI system loopback, plus optional Microphone & Phone Camera PiP.
 /// Requires NO OBS Studio, NO VB-Cable, and NO external drivers.
 /// </summary>
 public sealed class ScreenRecorderService : IDisposable
@@ -44,9 +62,11 @@ public sealed class ScreenRecorderService : IDisposable
     private CancellationTokenSource? _camCts;
     private Task? _recordTask;
     private WasapiLoopbackCapture? _sysCapture;
+    private PerProcessAudioCapture? _procCapture;
     private WaveInEvent? _micCapture;
 
     private volatile bool _isRecording;
+    private volatile bool _isPaused;
     private volatile bool _recordSystemAudio = true;
     private volatile bool _recordMic = false;
     private volatile bool _includePhoneCam = false;
@@ -54,8 +74,12 @@ public sealed class ScreenRecorderService : IDisposable
     private volatile int _camRotationDeg = 0;
     private string _cameraUrl = "";
     private readonly Stopwatch _elapsed = new();
+    private RecordingTarget _currentTarget = new();
 
     public bool IsRecording => _isRecording;
+    public bool IsPaused => _isPaused;
+    public RecordingTarget CurrentTarget => _currentTarget;
+    public string ActiveAudioMode { get; private set; } = "";
     public bool RecordSystemAudio
     {
         get => _recordSystemAudio;
@@ -74,10 +98,14 @@ public sealed class ScreenRecorderService : IDisposable
         {
             _recordMic = value;
             if (!value) lock (_micAudioLock) { _micQueue.Clear(); }
-            if (_isRecording)
+            if (_isRecording && !_isPaused)
             {
                 if (value) StartMicCapture();
                 else StopMicCapture();
+            }
+            else if (!value)
+            {
+                StopMicCapture();
             }
             OnStateChanged?.Invoke();
         }
@@ -145,13 +173,33 @@ public sealed class ScreenRecorderService : IDisposable
     public Action<BitmapImage?>? OnCameraFrame { get; set; }
     public Action<byte[]>? OnRawCameraJpeg { get; set; }
     public Action<string>? OnRecordingSaved { get; set; }
+    public Action<string>? OnAutoStopped { get; set; }
 
-    public bool Start()
+    public bool Start(RecordingTarget? target = null)
     {
         lock (_stateLock)
         {
-            if (_isRecording) return true;
+            if (_isRecording)
+            {
+                if (_isPaused)
+                {
+                    ResumeInternal();
+                    OnStateChanged?.Invoke();
+                }
+                return true;
+            }
             LastError = "";
+            ActiveAudioMode = "";
+            _currentTarget = target ?? new RecordingTarget();
+
+            if (_currentTarget.Mode == RecordingMode.SingleWindow &&
+                !WindowCaptureHelper.IsWindowAlive(_currentTarget.WindowHandle))
+            {
+                LastError = "Selected app window is closed.";
+                OnStateChanged?.Invoke();
+                return false;
+            }
+
             try
             {
                 Directory.CreateDirectory(OutputDirectory);
@@ -164,16 +212,18 @@ public sealed class ScreenRecorderService : IDisposable
                 _recordCts = new CancellationTokenSource();
                 var ct = _recordCts.Token;
 
-                StartSysAudioCapture();
+                var activeTarget = _currentTarget;
+                StartSysAudioCapture(activeTarget);
                 if (_recordMic) StartMicCapture();
                 if (_includePhoneCam && !string.IsNullOrWhiteSpace(_cameraUrl))
                 {
                     StartCameraStream(_cameraUrl);
                 }
 
+                _isPaused = false;
                 _isRecording = true;
                 _elapsed.Restart();
-                _recordTask = Task.Run(() => RecordLoop(outPath, ct), ct);
+                _recordTask = Task.Run(() => RecordLoop(outPath, activeTarget, ct), ct);
                 OnStateChanged?.Invoke();
                 return true;
             }
@@ -181,6 +231,7 @@ public sealed class ScreenRecorderService : IDisposable
             {
                 LastError = ex.Message;
                 _isRecording = false;
+                _isPaused = false;
                 StopSysAudioCapture();
                 StopMicCapture();
                 OnStateChanged?.Invoke();
@@ -189,18 +240,61 @@ public sealed class ScreenRecorderService : IDisposable
         }
     }
 
+    public void Pause()
+    {
+        lock (_stateLock)
+        {
+            if (!_isRecording || _isPaused) return;
+            _isPaused = true;
+            _elapsed.Stop();
+            lock (_sysAudioLock) { _sysQueue.Clear(); }
+            lock (_micAudioLock) { _micQueue.Clear(); }
+        }
+        OnStateChanged?.Invoke();
+    }
+
+    public void Resume()
+    {
+        lock (_stateLock)
+        {
+            if (!_isRecording || !_isPaused) return;
+            ResumeInternal();
+        }
+        OnStateChanged?.Invoke();
+    }
+
+    private void ResumeInternal()
+    {
+        lock (_sysAudioLock) { _sysQueue.Clear(); }
+        lock (_micAudioLock) { _micQueue.Clear(); }
+        if (_recordMic && _micCapture == null)
+        {
+            StartMicCapture();
+        }
+        _isPaused = false;
+        _elapsed.Start();
+    }
+
+    public void TogglePause()
+    {
+        if (!_isRecording) return;
+        if (_isPaused) Resume();
+        else Pause();
+    }
+
     public void Stop()
     {
         Task? taskToWait;
         lock (_stateLock)
         {
             if (!_isRecording) return;
+            _isPaused = false;
             _isRecording = false;
             _recordCts?.Cancel();
             taskToWait = _recordTask;
         }
 
-        try { taskToWait?.Wait(2500); } catch { }
+        try { taskToWait?.Wait(3000); } catch { }
         _elapsed.Stop();
         StopSysAudioCapture();
         StopMicCapture();
@@ -223,9 +317,36 @@ public sealed class ScreenRecorderService : IDisposable
         }
     }
 
-    private void StartSysAudioCapture()
+    private void StartSysAudioCapture(RecordingTarget target)
     {
         StopSysAudioCapture();
+
+        // 1. Prefer Windows native Per-Process Audio Loopback (mute-safe, taps software mix before speaker mute/volume):
+        //    - SingleWindow mode: ONLY target app's process tree audio (e.g. Chrome + all Chrome audio subprocesses).
+        //    - FullScreen/Region mode: ALL apps' software audio excluding our own process.
+        try
+        {
+            bool singleApp = target.Mode == RecordingMode.SingleWindow && target.ProcessId > 0;
+            uint pid = singleApp ? target.ProcessId : (uint)Environment.ProcessId;
+            var procCap = new PerProcessAudioCapture
+            {
+                OnAudioData = (buf, bytes, rate, ch, isFloat, bps) =>
+                {
+                    if (!_isRecording || _isPaused || !_recordSystemAudio || bytes <= 0) return;
+                    PushResampledToQueue(_sysQueue, _sysAudioLock, buf, bytes, rate, ch, isFloat, bps);
+                }
+            };
+            if (procCap.Start(pid, includeProcessTree: singleApp))
+            {
+                _procCapture = procCap;
+                ActiveAudioMode = singleApp ? "Single App Audio (Mute-Safe)" : "PC Audio (Mute-Safe)";
+                return;
+            }
+            procCap.Dispose();
+        }
+        catch { }
+
+        // 2. Fallback for older Windows 10 builds (< 20348): standard WASAPI Loopback
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -241,20 +362,30 @@ public sealed class ScreenRecorderService : IDisposable
 
             cap.DataAvailable += (_, args) =>
             {
-                if (!_isRecording || !_recordSystemAudio || args.BytesRecorded <= 0) return;
+                if (!_isRecording || _isPaused || !_recordSystemAudio || args.BytesRecorded <= 0) return;
                 PushResampledToQueue(_sysQueue, _sysAudioLock, args.Buffer, args.BytesRecorded, srcRate, channels, isFloat, bps);
             };
             cap.StartRecording();
             _sysCapture = cap;
+            ActiveAudioMode = "PC Loopback Audio";
         }
         catch
         {
+            ActiveAudioMode = "";
             // Continue recording video/mic even if loopback device unavailable
         }
     }
 
     private void StopSysAudioCapture()
     {
+        var proc = _procCapture;
+        _procCapture = null;
+        if (proc != null)
+        {
+            try { proc.Stop(); } catch { }
+            try { proc.Dispose(); } catch { }
+        }
+
         var cap = _sysCapture;
         _sysCapture = null;
         if (cap != null)
@@ -276,7 +407,7 @@ public sealed class ScreenRecorderService : IDisposable
             };
             mic.DataAvailable += (_, args) =>
             {
-                if (!_isRecording || !_recordMic || args.BytesRecorded <= 0) return;
+                if (!_isRecording || _isPaused || !_recordMic || args.BytesRecorded <= 0) return;
                 PushResampledToQueue(_micQueue, _micAudioLock, args.Buffer, args.BytesRecorded, SampleRate, 1, false, 2);
             };
             mic.StartRecording();
@@ -460,28 +591,58 @@ public sealed class ScreenRecorderService : IDisposable
         catch { }
     }
 
-    private void RecordLoop(string outputPath, CancellationToken ct)
+    private void RecordLoop(string outputPath, RecordingTarget target, CancellationToken ct)
     {
-        int screenW = Math.Max(GetSystemMetrics(0), 640);
-        int screenH = Math.Max(GetSystemMetrics(1), 480);
+        int srcX = 0, srcY = 0;
+        int srcW, srcH;
 
-        int vidW = screenW > MaxVideoWidth ? MaxVideoWidth : screenW;
-        int vidH = (int)Math.Round(screenH * (vidW / (double)screenW));
+        if (target.Mode == RecordingMode.Region && target.Region.Width >= 64 && target.Region.Height >= 64)
+        {
+            int vx = GetSystemMetrics(76); // SM_XVIRTUALSCREEN
+            int vy = GetSystemMetrics(77); // SM_YVIRTUALSCREEN
+            int vw = Math.Max(GetSystemMetrics(78), 640); // SM_CXVIRTUALSCREEN
+            int vh = Math.Max(GetSystemMetrics(79), 480); // SM_CYVIRTUALSCREEN
+
+            srcX = Math.Clamp(target.Region.X, vx, vx + vw - 64);
+            srcY = Math.Clamp(target.Region.Y, vy, vy + vh - 64);
+            srcW = Math.Clamp(target.Region.Width, 64, vx + vw - srcX);
+            srcH = Math.Clamp(target.Region.Height, 64, vy + vh - srcY);
+        }
+        else if (target.Mode == RecordingMode.SingleWindow &&
+                 WindowCaptureHelper.TryGetWindowBounds(target.WindowHandle, out var wb) &&
+                 wb.Width >= 100 && wb.Height >= 80)
+        {
+            srcW = wb.Width;
+            srcH = wb.Height;
+        }
+        else
+        {
+            srcW = Math.Max(GetSystemMetrics(0), 640);
+            srcH = Math.Max(GetSystemMetrics(1), 480);
+        }
+
+        int vidW = srcW > MaxVideoWidth ? MaxVideoWidth : srcW;
+        int vidH = (int)Math.Round(srcH * (vidW / (double)Math.Max(srcW, 1)));
         vidW &= ~1;
         vidH &= ~1;
-        if (vidW < 320) vidW = 320;
-        if (vidH < 240) vidH = 240;
+        if (vidW < 320 && target.Mode != RecordingMode.Region) vidW = 320;
+        if (vidH < 240 && target.Mode != RecordingMode.Region) vidH = 240;
+        if (vidW < 64) vidW = 64;
+        if (vidH < 64) vidH = 64;
 
         var jpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
         using var jpegParams = new EncoderParameters(1);
         jpegParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 72L);
 
-        using var rawScreen = new Bitmap(screenW, screenH, PixelFormat.Format24bppRgb);
+        using var rawScreen = target.Mode == RecordingMode.SingleWindow
+            ? new Bitmap(16, 16, PixelFormat.Format24bppRgb)
+            : new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
         using var gScreen = Graphics.FromImage(rawScreen);
         using var outFrame = new Bitmap(vidW, vidH, PixelFormat.Format24bppRgb);
         using var gOut = Graphics.FromImage(outFrame);
         gOut.InterpolationMode = InterpolationMode.Bilinear;
         gOut.SmoothingMode = SmoothingMode.AntiAlias;
+        gOut.Clear(Color.FromArgb(11, 18, 32));
 
         using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
         using var bw = new BinaryWriter(fs, Encoding.ASCII, leaveOpen: true);
@@ -490,20 +651,54 @@ public sealed class ScreenRecorderService : IDisposable
         var writer = new AviMuxWriter(bw, fs, vidW, vidH, TargetFps, SampleRate, Channels, BlockAlign);
         writer.WriteHeaders();
 
-        var loopSw = Stopwatch.StartNew();
+        var frameSw = Stopwatch.StartNew();
         double frameIntervalMs = 1000.0 / TargetFps;
         long totalFrames = 0;
         long totalAudioSamples = 0;
+        bool autoClosed = false;
+        bool hasLastValidWindowFrame = false;
 
         try
         {
             while (!ct.IsCancellationRequested && _isRecording)
             {
-                long frameStartMs = loopSw.ElapsedMilliseconds;
+                if (_isPaused)
+                {
+                    Thread.Sleep(50);
+                    continue;
+                }
 
-                // 1. Capture screen
-                gScreen.CopyFromScreen(0, 0, 0, 0, new Size(screenW, screenH), CopyPixelOperation.SourceCopy);
-                gOut.DrawImage(rawScreen, 0, 0, vidW, vidH);
+                // Auto-stop and save cleanly if the recorded single app window was closed
+                if (target.Mode == RecordingMode.SingleWindow &&
+                    !WindowCaptureHelper.IsWindowAlive(target.WindowHandle))
+                {
+                    autoClosed = true;
+                    break;
+                }
+
+                long frameStartMs = frameSw.ElapsedMilliseconds;
+
+                // 1. Capture frame according to selected source mode
+                if (target.Mode == RecordingMode.SingleWindow)
+                {
+                    using var winBmp = WindowCaptureHelper.CaptureWindow(target.WindowHandle);
+                    if (winBmp != null)
+                    {
+                        DrawFitCentered(gOut, winBmp, vidW, vidH);
+                        hasLastValidWindowFrame = true;
+                    }
+                    else if (!hasLastValidWindowFrame)
+                    {
+                        // Window started minimized — clean dark placeholder until restored
+                        gOut.Clear(Color.FromArgb(11, 18, 32));
+                    }
+                    // When minimized after recording began, outFrame retains the last valid frame (never flashes black)
+                }
+                else
+                {
+                    gScreen.CopyFromScreen(srcX, srcY, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
+                    gOut.DrawImage(rawScreen, 0, 0, vidW, vidH);
+                }
 
                 // 2. Optional live Phone Camera PiP bubble composited right onto video frame
                 if (_includePhoneCam)
@@ -522,14 +717,18 @@ public sealed class ScreenRecorderService : IDisposable
                 writer.WriteVideoChunk(ms.ToArray());
                 totalFrames++;
 
-                // 4. Keep audio strictly locked to real wall-clock elapsed time
-                long expectedSamples = (long)(loopSw.Elapsed.TotalSeconds * SampleRate);
-                int samplesNow = (int)Math.Clamp(expectedSamples - totalAudioSamples, 400, SampleRate / 2);
-                byte[] pcm = PullMixedPcm(samplesNow);
-                writer.WriteAudioChunk(pcm);
-                totalAudioSamples += samplesNow;
+                // 4. Keep audio strictly locked to pause-aware recording elapsed time
+                long expectedSamples = (long)(_elapsed.Elapsed.TotalSeconds * SampleRate);
+                long deficit = expectedSamples - totalAudioSamples;
+                if (deficit > 200)
+                {
+                    int samplesNow = (int)Math.Clamp(deficit, 200, SampleRate / 2);
+                    byte[] pcm = PullMixedPcm(samplesNow);
+                    writer.WriteAudioChunk(pcm);
+                    totalAudioSamples += samplesNow;
+                }
 
-                long spent = loopSw.ElapsedMilliseconds - frameStartMs;
+                long spent = frameSw.ElapsedMilliseconds - frameStartMs;
                 int sleepMs = (int)Math.Max(0, frameIntervalMs - spent);
                 if (sleepMs > 0)
                 {
@@ -543,15 +742,38 @@ public sealed class ScreenRecorderService : IDisposable
         }
         finally
         {
-            long elapsedMs = Math.Max(loopSw.ElapsedMilliseconds, 100);
+            long elapsedMs = Math.Max(_elapsed.ElapsedMilliseconds, 100);
             writer.FinalizeFile(totalFrames, totalAudioSamples, elapsedMs);
             fs.Flush();
             LastSavedFile = outputPath;
+
+            if (autoClosed)
+            {
+                _isPaused = false;
+                _isRecording = false;
+                _elapsed.Stop();
+                StopSysAudioCapture();
+                StopMicCapture();
+                OnAutoStopped?.Invoke(outputPath);
+                OnStateChanged?.Invoke();
+            }
+
             if (totalFrames > 0)
             {
                 OnRecordingSaved?.Invoke(outputPath);
             }
         }
+    }
+
+    private static void DrawFitCentered(Graphics g, Bitmap src, int dstW, int dstH)
+    {
+        g.Clear(Color.FromArgb(11, 18, 32));
+        double scale = Math.Min(dstW / (double)Math.Max(src.Width, 1), dstH / (double)Math.Max(src.Height, 1));
+        int drawW = Math.Max(1, (int)Math.Round(src.Width * scale));
+        int drawH = Math.Max(1, (int)Math.Round(src.Height * scale));
+        int ox = (dstW - drawW) / 2;
+        int oy = (dstH - drawH) / 2;
+        g.DrawImage(src, ox, oy, drawW, drawH);
     }
 
     private void DrawCameraPip(Graphics g, byte[] jpegBytes, int vidW, int vidH)

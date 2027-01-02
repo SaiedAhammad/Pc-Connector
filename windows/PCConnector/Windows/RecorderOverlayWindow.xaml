@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="PC Connector Recorder"
-        Width="390"
-        SizeToContent="Height"
+        MinWidth="380"
+        SizeToContent="WidthAndHeight"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -12,7 +12,7 @@
         ResizeMode="NoResize"
         WindowStartupLocation="Manual">
     <StackPanel HorizontalAlignment="Right">
-        <!-- Floating Live Phone Camera PiP Bubble (visible when Camera toggle is ON) -->
+        <!-- Floating Live Phone Camera PiP Bubble (visible to you; excluded from desktop capture) -->
         <Border x:Name="CamBubbleBorder"
                 Visibility="Collapsed"
                 Width="216"
@@ -44,7 +44,7 @@
             </Grid>
         </Border>
 
-        <!-- Draggable Corner Control Bar -->
+        <!-- Draggable Corner Control Bar (hidden inside recordings on Win 10 2004+ / Win 11) -->
         <Border Background="#EB0F172A"
                 BorderBrush="#334155"
                 BorderThickness="1.2"
@@ -56,10 +56,10 @@
                 <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="3" Opacity="0.45"/>
             </Border.Effect>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <!-- Grip Icon -->
-                <TextBlock Text="⋮⋮" Foreground="#64748B" FontSize="15" FontWeight="Bold"
+                <!-- Grip Icon + Hidden-from-capture tooltip -->
+                <TextBlock x:Name="GripIcon" Text="⋮⋮" Foreground="#64748B" FontSize="15" FontWeight="Bold"
                            VerticalAlignment="Center" Margin="2,0,8,0"
-                           ToolTip="Drag to move panel anywhere on screen"/>
+                           ToolTip="Drag to move panel anywhere on screen — hidden from recorded video"/>
 
                 <!-- Live Status Dot + Timer -->
                 <Ellipse x:Name="RecDot" Width="10" Height="10" Fill="#475569"
@@ -68,11 +68,25 @@
                            Foreground="#F8FAFC" FontFamily="Consolas" FontSize="13.5" FontWeight="Bold"
                            VerticalAlignment="Center" Margin="0,0,10,0" MinWidth="44"/>
 
-                <!-- Record / Stop Button -->
-                <Button x:Name="RecToggleBtn" Content="● REC" Click="RecToggleBtn_Click"
+                <!-- Idle: Start Recording Button -->
+                <Button x:Name="RecStartBtn" Content="● REC" Click="RecStartBtn_Click"
                         Padding="11,5" Margin="0,0,6,0" FontSize="11.5" FontWeight="Bold"
                         Background="#DC2626" Foreground="White" BorderThickness="0" Cursor="Hand"
-                        ToolTip="Start / Stop Recording"/>
+                        ToolTip="Start Recording"/>
+
+                <!-- Active: Pause / Resume Button (freezes timer without saving) -->
+                <Button x:Name="RecPauseResumeBtn" Content="❚❚ Pause" Click="RecPauseResumeBtn_Click"
+                        Visibility="Collapsed"
+                        Padding="10,5" Margin="0,0,5,0" FontSize="11.5" FontWeight="Bold"
+                        Background="#D97706" Foreground="White" BorderThickness="0" Cursor="Hand"
+                        ToolTip="Pause or Resume Recording (same video file)"/>
+
+                <!-- Active: End & Save Button -->
+                <Button x:Name="RecEndBtn" Content="■ End" Click="RecEndBtn_Click"
+                        Visibility="Collapsed"
+                        Padding="10,5" Margin="0,0,6,0" FontSize="11.5" FontWeight="Bold"
+                        Background="#991B1B" Foreground="White" BorderThickness="0" Cursor="Hand"
+                        ToolTip="End and Save Recording"/>
 
                 <!-- System Sound Toggle -->
                 <Button x:Name="SysAudioBtn" Content="🔊" Click="SysAudioBtn_Click"

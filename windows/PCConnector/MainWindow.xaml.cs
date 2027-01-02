@@ -55,7 +55,7 @@ public partial class MainWindow : Window
         _server = new ConnectorServer(_store, _cert, _guestServer);
         _bubbleOverlay = new BubbleDropOverlayWindow();
         _recorder = new ScreenRecorderService();
-        _recorderOverlay = new RecorderOverlayWindow(_recorder, () => _store.Settings.Language);
+        _recorderOverlay = new RecorderOverlayWindow(_recorder, () => _store.Settings.Language, PromptAndStartRecording);
         _recorder.OnStateChanged = () => Dispatcher.BeginInvoke(RefreshRecorderUi);
         _recorder.OnCameraFrame = bmp => _recorderOverlay.UpdateCameraFrame(bmp);
         _recorder.OnRawCameraJpeg = jpeg =>
@@ -73,6 +73,13 @@ public partial class MainWindow : Window
             RecorderLastSavedText.Text = bn
                 ? $"সেভ হয়েছে: {path}"
                 : $"Saved: {path}";
+        });
+        _recorder.OnAutoStopped = path => Dispatcher.BeginInvoke(() =>
+        {
+            bool bn = _store.Settings.Language == "bn";
+            RecorderLastSavedText.Text = bn
+                ? $"সিলেক্ট করা অ্যাপটি বন্ধ হওয়ায় রেকর্ডিং অটো-সেভ হয়েছে: {path}"
+                : $"Selected app was closed — recording auto-saved: {path}";
         });
 
         AutoAcceptCheck.IsChecked = _store.Settings.AutoAcceptPairedPhones;
@@ -235,9 +242,9 @@ public partial class MainWindow : Window
         FloatingRecorderSidebarBtn.Content = bn ? "স্ক্রিন রেকর্ডার" : "Screen Recorder";
         RecorderTitle.Text = bn ? "বিল্ট-ইন স্ক্রিন রেকর্ডার (ড্রাইভার ছাড়াই)" : "Built-in Screen Recorder (No Drivers Needed)";
         RecorderDesc.Text = bn
-            ? "স্ক্রিন + পিসির সাউন্ড + মাইক (চাইলে চালু/বন্ধ) + ফোনের ক্যামেরা ওভারলে একসাথে রেকর্ড হয় — কোনো OBS বা VB-Cable লাগবে না।"
-            : "Records PC screen + system sound + toggleable Mic + optional live Phone Camera PiP — saves as playable .avi with zero external software.";
-        RecSysAudioCheck.Content = bn ? "PC-এর সাউন্ড রেকর্ড" : "Record PC System Sound";
+            ? "শুরু করার সময় বেছে নিতে পারবেন: পুরো স্ক্রিন, নির্দিষ্ট জায়গা সিলেক্ট, অথবা শুধু একটি অ্যাপ (অন্য অ্যাপে গেলেও শুধু ওই অ্যাপই রেকর্ড হবে)। ল্যাপটপ স্পিকার মিউট রাখলেও সাউন্ড রেকর্ড হবে! ফ্লোটিং প্যানেল রেকর্ডে উঠবে না।"
+            : "Choose Full Screen, Select Area (drag region), or Single App Window (stays isolated even behind other apps). Keeps recording audio when laptop speakers are muted! Floating panel stays hidden from capture.";
+        RecSysAudioCheck.Content = bn ? "PC / অ্যাপ সাউন্ড রেকর্ড (মিউট থাকলেও চলবে)" : "Record PC / App Audio (Mute-Safe)";
         RecMicCheck.Content = bn ? "মাইক্রোফোন (আমার কথা)" : "Record Microphone (My Voice)";
         RecPhoneCamCheck.Content = bn ? "ফোনের ক্যামেরা ওভারলে" : "Include Phone Camera Overlay";
         ShowRecorderPanelBtn.Content = bn ? "ফ্লোটিং কর্নার প্যানেল খুলুন" : "Open Floating Corner Panel";
@@ -684,10 +691,32 @@ public partial class MainWindow : Window
 
             if (_recorder.IsRecording)
             {
-                RecorderStatusText.Text = bn ? "রেকর্ডিং চলছে ●" : "Recording ●";
-                RecorderStatusText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
-                RecStartStopBtn.Content = bn ? "■ রেকর্ডিং থামান" : "■ Stop Recording";
+                var el = _recorder.Elapsed;
+                string ts = el.TotalHours >= 1
+                    ? $"{(int)el.TotalHours:00}:{el.Minutes:00}:{el.Seconds:00}"
+                    : $"{el.Minutes:00}:{el.Seconds:00}";
+
+                string targetName = _recorder.CurrentTarget.DisplayName;
+                string targetSuffix = string.IsNullOrWhiteSpace(targetName) ? "" : $" · {targetName}";
+
+                RecPauseResumeBtn.Visibility = Visibility.Visible;
+                RecStartStopBtn.Content = bn ? "■ শেষ ও সেভ করুন" : "■ End & Save";
                 RecStartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
+
+                if (_recorder.IsPaused)
+                {
+                    RecorderStatusText.Text = bn ? $"বিরতিতে আছে — {ts}{targetSuffix}" : $"Paused — {ts}{targetSuffix}";
+                    RecorderStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+                    RecPauseResumeBtn.Content = bn ? "▶ আবার চালু করুন" : "▶ Resume";
+                    RecPauseResumeBtn.Background = new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
+                }
+                else
+                {
+                    RecorderStatusText.Text = bn ? $"রেকর্ডিং চলছে ● {ts}{targetSuffix}" : $"Recording ● {ts}{targetSuffix}";
+                    RecorderStatusText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+                    RecPauseResumeBtn.Content = bn ? "❚❚ বিরতি (Pause)" : "❚❚ Pause";
+                    RecPauseResumeBtn.Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
+                }
             }
             else
             {
@@ -697,6 +726,7 @@ public partial class MainWindow : Window
                 RecorderStatusText.Foreground = string.IsNullOrWhiteSpace(_recorder.LastError)
                     ? (Brush)Application.Current.Resources["SuccessBrush"]
                     : (Brush)Application.Current.Resources["DangerBrush"];
+                RecPauseResumeBtn.Visibility = Visibility.Collapsed;
                 RecStartStopBtn.Content = bn ? "● রেকর্ড শুরু করুন" : "● Start Recording";
                 RecStartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             }
@@ -729,22 +759,87 @@ public partial class MainWindow : Window
         _recorderOverlay.RefreshUi();
     }
 
-    private void RecStartStopBtn_Click(object sender, RoutedEventArgs e)
+    private void PromptAndStartRecording()
     {
         SyncRecorderCameraUrl();
-        if (_recorder.IsRecording)
+        bool bn = _store.Settings.Language == "bn";
+        bool wasOverlayVisible = _recorderOverlay.IsVisible;
+
+        var picker = new CaptureSourceDialog(bn);
+        if (IsVisible && WindowState != WindowState.Minimized)
         {
-            _recorder.Stop();
+            picker.Owner = this;
         }
-        else
+
+        if (picker.ShowDialog() != true)
         {
-            _recorder.Start();
+            return;
+        }
+
+        RecordingTarget? chosenTarget = picker.SelectedTarget;
+
+        if (picker.RequestRegionSelection)
+        {
+            if (wasOverlayVisible) _recorderOverlay.Hide();
+            var regionWin = new RegionSelectorWindow(bn);
+            bool? regionOk = regionWin.ShowDialog();
+            if (wasOverlayVisible) _recorderOverlay.Show();
+
+            if (regionOk != true)
+            {
+                return;
+            }
+
+            var r = regionWin.SelectedPixelRegion;
+            chosenTarget = new RecordingTarget
+            {
+                Mode = RecordingMode.Region,
+                Region = r,
+                DisplayName = bn ? $"এরিয়া ({r.Width}×{r.Height})" : $"Region ({r.Width}×{r.Height})"
+            };
+        }
+
+        if (chosenTarget == null) return;
+
+        bool started = _recorder.Start(chosenTarget);
+        if (started)
+        {
             if (!_recorderOverlay.IsVisible)
             {
                 _recorderOverlay.Show();
             }
+            if (chosenTarget.Mode == RecordingMode.SingleWindow &&
+                !string.IsNullOrWhiteSpace(_recorder.ActiveAudioMode))
+            {
+                RecorderLastSavedText.Text = bn
+                    ? $"রেকর্ডিং উৎস: {chosenTarget.DisplayName} ({_recorder.ActiveAudioMode})"
+                    : $"Recording: {chosenTarget.DisplayName} ({_recorder.ActiveAudioMode})";
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(_recorder.LastError))
+        {
+            MessageBox.Show(this, _recorder.LastError, "PC Connector", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         RefreshRecorderUi();
+    }
+
+    private void RecPauseResumeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _recorder.TogglePause();
+        RefreshRecorderUi();
+    }
+
+    private void RecStartStopBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recorder.IsRecording)
+        {
+            _recorder.Stop();
+            RefreshRecorderUi();
+        }
+        else
+        {
+            PromptAndStartRecording();
+        }
     }
 
     private void ShowRecorderPanelBtn_Click(object sender, RoutedEventArgs e)
@@ -781,7 +876,17 @@ public partial class MainWindow : Window
                 _recorder.Start();
                 if (!_recorderOverlay.IsVisible) _recorderOverlay.Show();
                 break;
+            case "pause":
+                _recorder.Pause();
+                break;
+            case "resume":
+                _recorder.Resume();
+                break;
+            case "toggle_pause":
+                _recorder.TogglePause();
+                break;
             case "stop":
+            case "end":
                 _recorder.Stop();
                 break;
             case "toggle_record":

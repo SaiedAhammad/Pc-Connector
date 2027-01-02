@@ -365,6 +365,10 @@
                             </WrapPanel>
 
                             <WrapPanel>
+                                <Button x:Name="RecPauseResumeBtn" Content="❚❚ Pause" Click="RecPauseResumeBtn_Click"
+                                        Visibility="Collapsed"
+                                        Padding="15,8" Margin="0,0,8,6" FontWeight="Bold"
+                                        Background="#D97706" Foreground="White" BorderThickness="0"/>
                                 <Button x:Name="RecStartStopBtn" Content="● Start Recording" Click="RecStartStopBtn_Click"
                                         Padding="16,8" Margin="0,0,8,6" FontWeight="Bold"
                                         Background="#DC2626" Foreground="White" BorderThickness="0"/>
