@@ -199,8 +199,9 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}"
-                                BorderThickness="1.5" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                        <Border x:Name="DropZoneBorder" Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                                BorderThickness="1.5" CornerRadius="14" Padding="16" Margin="0,0,0,12"
+                                AllowDrop="True" DragEnter="DropZone_DragEnter" DragLeave="DropZone_DragLeave" Drop="Window_Drop">
                             <StackPanel>
                                 <TextBlock x:Name="DropZoneText" Text="Drag &amp; drop any file here to send to phone"
                                            FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"

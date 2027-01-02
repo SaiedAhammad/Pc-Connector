@@ -75,6 +75,12 @@ class SecurityStore(context: Context) {
             prefs.edit().putBoolean("user_account_confirmed", value).commit()
         }
 
+    var isBanned: Boolean
+        get() = prefs.getBoolean("user_access_banned", false)
+        set(value) {
+            prefs.edit().putBoolean("user_access_banned", value).commit()
+        }
+
     fun hasSeenTabGuide(tabKey: String): Boolean =
         prefs.getBoolean("seen_tab_guide_$tabKey", false)
 

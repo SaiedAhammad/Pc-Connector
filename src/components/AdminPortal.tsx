@@ -43,14 +43,28 @@ export interface AppUserRecord {
   displayName: string;
   deviceModel: string;
   platform: 'android' | 'windows' | 'web';
+  appVersion?: string;
   status: 'active' | 'banned';
   createdAt?: Timestamp | null;
   lastSeenAt?: Timestamp | null;
+  sourceCol?: 'users' | 'app_checkins';
+  emailHash?: string;
+  userDocId?: string;
 }
 
 const MAX_NAME = 120;
 const MAX_EMAIL = 200;
 const MAX_DEVICE = 120;
+const FB_PROFILE_URL = 'https://www.facebook.com/share/1AKvbgzx3H/';
+const FB_PAGE_URL = 'https://www.facebook.com/share/1KgcxK3xbc/';
+
+async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text.trim().toLowerCase());
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 export function VerifyUserPortal({
   initialName,
@@ -158,12 +172,32 @@ export function VerifyUserPortal({
             Google (Gmail) দিয়ে লগইন করুন
           </button>
         ) : status === 'banned' ? (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 text-sm text-rose-200 space-y-2">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 text-sm text-rose-200 space-y-3">
             <div className="flex items-center gap-2 font-bold text-rose-300">
               <Ban className="h-4 w-4" />
-              অ্যাক্সেস বন্ধ করা হয়েছে
+              আপনাকে নিষিদ্ধ (ব্যান) করা হয়েছে
             </div>
-            <p className="text-xs">অ্যাডমিন আপনার অ্যাকাউন্ট ({user.email}) নিষিদ্ধ করেছেন।</p>
+            <p className="text-xs leading-relaxed">
+              অ্যাডমিন আপনার অ্যাকাউন্ট ({user.email}) নিষিদ্ধ করেছেন। অ্যাপটি আবার ব্যবহার করতে চাইলে নিচের Facebook / Messenger লিংকে মেসেজ দিন।
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={FB_PROFILE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                Facebook আইডি / Messenger
+              </a>
+              <a
+                href={FB_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg border border-sky-500/40 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-900/40"
+              >
+                Facebook পেজ
+              </a>
+            </div>
           </div>
         ) : status === 'active' ? (
           <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-4 text-sm text-emerald-200 space-y-2">
@@ -246,11 +280,43 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (!authReady || !isOwner) return;
     setLoading(true);
-    const q = collection(db, 'users');
-    const unsubscribe = onSnapshot(
-      q,
+    let webDocs: AppUserRecord[] = [];
+    let checkinDocs: AppUserRecord[] = [];
+
+    const merge = () => {
+      const map = new Map<string, AppUserRecord>();
+      for (const u of webDocs) {
+        map.set((u.email || u.id).trim().toLowerCase(), u);
+      }
+      for (const c of checkinDocs) {
+        const key = (c.email || c.id).trim().toLowerCase();
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, c);
+        } else {
+          const isBanned = prev.status === 'banned' || c.status === 'banned';
+          const pick = (c.lastSeenAt?.toMillis() ?? 0) >= (prev.lastSeenAt?.toMillis() ?? 0) ? c : prev;
+          map.set(key, {
+            ...prev,
+            ...pick,
+            status: isBanned ? 'banned' : 'active',
+            sourceCol: 'app_checkins',
+            emailHash: c.id,
+            userDocId: prev.id,
+          });
+        }
+      }
+      const list = Array.from(map.values()).sort(
+        (a, b) => (b.lastSeenAt?.toMillis() ?? 0) - (a.lastSeenAt?.toMillis() ?? 0)
+      );
+      setRecords(list);
+      setLoading(false);
+    };
+
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
       (snap) => {
-        const list: AppUserRecord[] = snap.docs.map((d) => {
+        webDocs = snap.docs.map((d) => {
           const data = d.data();
           return {
             id: d.id,
@@ -262,37 +328,98 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
             status: (data.status || 'active') as 'active' | 'banned',
             createdAt: (data.createdAt as Timestamp) || null,
             lastSeenAt: (data.lastSeenAt as Timestamp) || null,
+            sourceCol: 'users',
           };
         });
-        list.sort((a, b) => (b.lastSeenAt?.toMillis() ?? 0) - (a.lastSeenAt?.toMillis() ?? 0));
-        setRecords(list);
-        setLoading(false);
+        merge();
       },
       (err) => {
         setLoading(false);
         handleFirestoreError(err, OperationType.LIST, 'users');
       }
     );
-    return unsubscribe;
+
+    const unsubCheckins = onSnapshot(
+      collection(db, 'app_checkins'),
+      (snap) => {
+        checkinDocs = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ownerUid: d.id,
+            email: String(data.email || ''),
+            displayName: String(data.displayName || ''),
+            deviceModel: String(data.deviceModel || ''),
+            platform: (data.platform || 'android') as 'android' | 'windows' | 'web',
+            appVersion: String(data.appVersion || ''),
+            status: (data.status || 'active') as 'active' | 'banned',
+            createdAt: (data.createdAt as Timestamp) || null,
+            lastSeenAt: (data.lastSeenAt as Timestamp) || null,
+            sourceCol: 'app_checkins',
+            emailHash: d.id,
+          };
+        });
+        merge();
+      },
+      (err) => {
+        setLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'app_checkins');
+      }
+    );
+
+    return () => {
+      unsubUsers();
+      unsubCheckins();
+    };
   }, [authReady, isOwner]);
 
   const handleToggleBan = async (rec: AppUserRecord) => {
     const nextStatus = rec.status === 'banned' ? 'active' : 'banned';
-    const ref = doc(db, 'users', rec.id);
+    const isBanned = nextStatus === 'banned';
     try {
-      await updateDoc(ref, {
-        status: nextStatus,
-        lastSeenAt: serverTimestamp(),
-      });
+      const hash = rec.emailHash || (rec.email ? await sha256Hex(rec.email) : '');
+      if (hash) {
+        await setDoc(doc(db, 'app_bans', hash), {
+          banned: isBanned,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (rec.sourceCol === 'app_checkins' && rec.id) {
+        await updateDoc(doc(db, 'app_checkins', rec.id), {
+          status: nextStatus,
+          lastSeenAt: serverTimestamp(),
+        });
+      }
+      if (rec.userDocId) {
+        await updateDoc(doc(db, 'users', rec.userDocId), {
+          status: nextStatus,
+          lastSeenAt: serverTimestamp(),
+        });
+      } else if (rec.sourceCol !== 'app_checkins' && rec.id) {
+        await updateDoc(doc(db, 'users', rec.id), {
+          status: nextStatus,
+          lastSeenAt: serverTimestamp(),
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${rec.id}`);
     }
   };
 
   const handleDelete = async (rec: AppUserRecord) => {
-    const ref = doc(db, 'users', rec.id);
     try {
-      await deleteDoc(ref);
+      if (rec.sourceCol === 'app_checkins' && rec.id) {
+        await deleteDoc(doc(db, 'app_checkins', rec.id));
+      }
+      if (rec.userDocId) {
+        await deleteDoc(doc(db, 'users', rec.userDocId));
+      } else if (rec.sourceCol !== 'app_checkins' && rec.id) {
+        await deleteDoc(doc(db, 'users', rec.id));
+      }
+      const hash = rec.emailHash || (rec.email ? await sha256Hex(rec.email) : '');
+      if (hash && rec.status !== 'banned') {
+        await deleteDoc(doc(db, 'app_bans', hash)).catch(() => {});
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `users/${rec.id}`);
     }

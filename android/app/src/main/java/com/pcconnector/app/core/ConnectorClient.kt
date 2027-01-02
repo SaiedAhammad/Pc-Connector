@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -39,7 +40,9 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -88,6 +91,14 @@ sealed class ConnectionEvent {
         val screenStreaming: Boolean
     ) : ConnectionEvent()
     data class ScreenFrameReceived(val jpegBytes: ByteArray) : ConnectionEvent()
+    data class IncomingFileBubble(
+        val id: String,
+        val fileName: String,
+        val progress: Float,
+        val done: Boolean,
+        val error: Boolean = false,
+        val destination: String = ""
+    ) : ConnectionEvent()
 }
 
 class ConnectorClient(
@@ -126,9 +137,14 @@ class ConnectorClient(
         val outStream: OutputStream,
         val mediaUri: Uri?,
         val localFile: File?,
+        val pendingKey: String,
+        val destinationLabel: String,
         val digest: MessageDigest,
         var receivedBytes: Long = 0L
     )
+
+    private val gamepadPending = AtomicReference<JSONObject?>(null)
+    private val gamepadDrainRunning = AtomicBoolean(false)
 
     private val incomingFiles = ConcurrentHashMap<String, IncomingFile>()
 
@@ -627,33 +643,58 @@ class ConnectorClient(
         bindings: Map<String, String>? = null
     ) {
         if (!isAuthenticated) return
-        scope.launch {
-            sendSafeJson(
-                Protocol.TYPE_GAMEPAD_STATE,
-                JSONObject().apply {
-                    put("lx", lx)
-                    put("ly", ly)
-                    put("up", up)
-                    put("down", down)
-                    put("left", left)
-                    put("right", right)
-                    put("a", a)
-                    put("b", b)
-                    put("x", x)
-                    put("y", y)
-                    put("l1", l1)
-                    put("r1", r1)
-                    put("l2", l2)
-                    put("r2", r2)
-                    put("start", start)
-                    put("select", select)
-                    if (!bindings.isNullOrEmpty()) {
-                        val bObj = JSONObject()
-                        bindings.forEach { (k, v) -> bObj.put(k, v) }
-                        put("bindings", bObj)
+        val payload = JSONObject().apply {
+            put("lx", lx)
+            put("ly", ly)
+            put("up", up)
+            put("down", down)
+            put("left", left)
+            put("right", right)
+            put("a", a)
+            put("b", b)
+            put("x", x)
+            put("y", y)
+            put("l1", l1)
+            put("r1", r1)
+            put("l2", l2)
+            put("r2", r2)
+            put("start", start)
+            put("select", select)
+            if (!bindings.isNullOrEmpty()) {
+                val bObj = JSONObject()
+                bindings.forEach { (k, v) -> bObj.put(k, v) }
+                put("bindings", bObj)
+            }
+        }
+        // Single-writer latest-state queue prevents stale packets from overwriting newer holds
+        gamepadPending.set(payload)
+        if (gamepadDrainRunning.compareAndSet(false, true)) {
+            scope.launch {
+                try {
+                    while (true) {
+                        val next = gamepadPending.getAndSet(null) ?: break
+                        if (!isAuthenticated) break
+                        sendSafeJson(Protocol.TYPE_GAMEPAD_STATE, next)
+                    }
+                } finally {
+                    gamepadDrainRunning.set(false)
+                    if (gamepadPending.get() != null && isAuthenticated &&
+                        gamepadDrainRunning.compareAndSet(false, true)
+                    ) {
+                        scope.launch {
+                            try {
+                                while (true) {
+                                    val next = gamepadPending.getAndSet(null) ?: break
+                                    if (!isAuthenticated) break
+                                    sendSafeJson(Protocol.TYPE_GAMEPAD_STATE, next)
+                                }
+                            } finally {
+                                gamepadDrainRunning.set(false)
+                            }
+                        }
                     }
                 }
-            )
+            }
         }
     }
 
@@ -910,24 +951,38 @@ class ConnectorClient(
         val rawName = json.optString("fileName", "received_file")
         val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "received_file" }
         val size = json.optLong("size", 0L)
-        val mimeType = json.optString("mimeType", "application/octet-stream")
+        val rawMime = json.optString("mimeType", "application/octet-stream").trim()
+        val mimeType = if (rawMime.isBlank() || rawMime == "application/octet-stream") {
+            inferMimeTypeFromName(safeName)
+        } else rawMime
 
         try {
-            val streamPair = createDownloadStream(safeName, mimeType)
+            val dest = createIncomingStream(safeName, mimeType)
             val incoming = IncomingFile(
                 id = transferId,
                 fileName = safeName,
                 size = size,
                 mimeType = mimeType,
-                outStream = streamPair.first,
-                mediaUri = streamPair.second,
-                localFile = streamPair.third,
+                outStream = dest.outStream,
+                mediaUri = dest.mediaUri,
+                localFile = dest.localFile,
+                pendingKey = dest.pendingKey,
+                destinationLabel = dest.destinationLabel,
                 digest = MessageDigest.getInstance("SHA-256")
             )
             incomingFiles[transferId] = incoming
             onEvent(
                 ConnectionEvent.TransferUpdated(
                     TransferItem(transferId, safeName, size, "receive", 0f, "active")
+                )
+            )
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = transferId,
+                    fileName = safeName,
+                    progress = 0.05f,
+                    done = false,
+                    destination = dest.destinationLabel
                 )
             )
             sendSafeJson(
@@ -940,6 +995,16 @@ class ConnectorClient(
             )
         } catch (e: Exception) {
             onEvent(ConnectionEvent.ErrorMessage("Cannot save incoming file: ${e.message}"))
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = transferId,
+                    fileName = safeName,
+                    progress = 0f,
+                    done = true,
+                    error = true,
+                    destination = e.message.orEmpty()
+                )
+            )
             sendSafeJson(
                 Protocol.TYPE_FILE_OFFER_ACK,
                 JSONObject().apply {
@@ -963,6 +1028,15 @@ class ConnectorClient(
                 TransferItem(file.id, file.fileName, file.size, "receive", progress, "active")
             )
         )
+        onEvent(
+            ConnectionEvent.IncomingFileBubble(
+                id = file.id,
+                fileName = file.fileName,
+                progress = progress,
+                done = false,
+                destination = file.destinationLabel
+            )
+        )
     }
 
     private fun handleIncomingComplete(json: JSONObject) {
@@ -973,8 +1047,17 @@ class ConnectorClient(
             file.outStream.flush()
             file.outStream.close()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && file.mediaUri != null) {
-                val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                val values = ContentValues().apply { put(file.pendingKey, 0) }
                 context.contentResolver.update(file.mediaUri, values, null, null)
+            } else if (file.localFile != null) {
+                runCatching {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(file.localFile.absolutePath),
+                        arrayOf(file.mimeType),
+                        null
+                    )
+                }
             }
             val actualSha = file.digest.digest().joinToString("") { "%02x".format(it) }
             val verified = expectedSha.isBlank() || expectedSha == actualSha
@@ -987,12 +1070,22 @@ class ConnectorClient(
                         "receive",
                         1f,
                         if (verified) "done" else "error",
-                        if (verified) "Saved to Downloads/PCConnector" else "Checksum mismatch"
+                        if (verified) "Saved to ${file.destinationLabel}" else "Checksum mismatch"
                     )
                 )
             )
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = file.id,
+                    fileName = file.fileName,
+                    progress = 1f,
+                    done = true,
+                    error = !verified,
+                    destination = file.destinationLabel
+                )
+            )
             if (verified) {
-                showFileReceivedNotification(file.fileName, file.mediaUri, file.mimeType)
+                showFileReceivedNotification(file.fileName, file.mediaUri, file.mimeType, file.destinationLabel)
             }
         } catch (e: Exception) {
             onEvent(
@@ -1000,10 +1093,25 @@ class ConnectorClient(
                     TransferItem(file.id, file.fileName, file.size, "receive", 0f, "error", e.message.orEmpty())
                 )
             )
+            onEvent(
+                ConnectionEvent.IncomingFileBubble(
+                    id = file.id,
+                    fileName = file.fileName,
+                    progress = 0f,
+                    done = true,
+                    error = true,
+                    destination = e.message.orEmpty()
+                )
+            )
         }
     }
 
-    private fun showFileReceivedNotification(fileName: String, uri: Uri?, mimeType: String) {
+    private fun showFileReceivedNotification(
+        fileName: String,
+        uri: Uri?,
+        mimeType: String,
+        destinationLabel: String
+    ) {
         val channelId = "pc_connector_files"
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val isBangla = store.language == "bn"
@@ -1032,8 +1140,11 @@ class ConnectorClient(
         )
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_pc_connector_logo)
-            .setContentTitle(if (isBangla) "ল্যাপটপ থেকে নতুন ফাইল এসেছে" else "New file from laptop")
-            .setContentText(fileName)
+            .setContentTitle(if (isBangla) "ল্যাপটপ থেকে নতুন ফাইল এসেছে ✓" else "New file from laptop ✓")
+            .setContentText(
+                if (isBangla) "$fileName — $destinationLabel-এ সেভ হয়েছে"
+                else "$fileName — saved to $destinationLabel"
+            )
             .setContentIntent(pi)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1041,24 +1152,95 @@ class ConnectorClient(
         runCatching { nm.notify((System.currentTimeMillis() and 0xFFFF).toInt(), notif) }
     }
 
-    private fun createDownloadStream(fileName: String, mimeType: String): Triple<OutputStream, Uri?, File?> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/PCConnector")
-                put(MediaStore.Downloads.IS_PENDING, 1)
+    private data class IncomingDestination(
+        val outStream: OutputStream,
+        val mediaUri: Uri?,
+        val localFile: File?,
+        val pendingKey: String,
+        val destinationLabel: String
+    )
+
+    private fun inferMimeTypeFromName(fileName: String): String {
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg", "jpe" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "webm" -> "video/webm"
+            "3gp" -> "video/3gpp"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "m4a" -> "audio/mp4"
+            "ogg" -> "audio/ogg"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            "txt", "log" -> "text/plain"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private data class MediaTarget(
+        val uri: Uri,
+        val relPath: String,
+        val pendingKey: String,
+        val label: String
+    )
+
+    private fun createIncomingStream(fileName: String, mimeType: String): IncomingDestination {
+        val isImage = mimeType.startsWith("image/", ignoreCase = true)
+        val isVideo = mimeType.startsWith("video/", ignoreCase = true)
+        val folderName = "PC Connector"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val target = when {
+                isImage -> MediaTarget(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_PICTURES}/$folderName",
+                    MediaStore.Images.Media.IS_PENDING,
+                    "Gallery (Pictures/$folderName)"
+                )
+                isVideo -> MediaTarget(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_MOVIES}/$folderName",
+                    MediaStore.Video.Media.IS_PENDING,
+                    "Gallery (Movies/$folderName)"
+                )
+                else -> MediaTarget(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_DOWNLOADS}/$folderName",
+                    MediaStore.Downloads.IS_PENDING,
+                    "Downloads/$folderName"
+                )
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("Failed to create MediaStore download")
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, target.relPath)
+                put(target.pendingKey, 1)
+            }
+            val uri = context.contentResolver.insert(target.uri, values)
+                ?: throw IOException("Failed to create MediaStore entry")
             val os = context.contentResolver.openOutputStream(uri)
                 ?: throw IOException("Failed to open output stream")
-            Triple(os, uri, null)
+            return IncomingDestination(os, uri, null, target.pendingKey, target.label)
         } else {
-            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "PCConnector")
+            val (baseDir, label) = when {
+                isImage -> Pair(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Gallery (Pictures/$folderName)")
+                isVideo -> Pair(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Gallery (Movies/$folderName)")
+                else -> Pair(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Downloads/$folderName")
+            }
+            val dir = File(baseDir, folderName)
             dir.mkdirs()
             val target = File(dir, fileName)
-            Triple(FileOutputStream(target), null, target)
+            return IncomingDestination(FileOutputStream(target), null, target, "", label)
         }
     }
 

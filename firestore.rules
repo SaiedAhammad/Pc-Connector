@@ -65,6 +65,51 @@ service cloud.firestore {
         && data.lastSeenAt is timestamp;
     }
 
+    function isValidEmailHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidAppCheckin(data) {
+      return data.keys().hasAll([
+          'emailHash',
+          'email',
+          'displayName',
+          'deviceModel',
+          'platform',
+          'appVersion',
+          'status',
+          'createdAt',
+          'lastSeenAt'
+        ])
+        && data.keys().hasOnly([
+          'emailHash',
+          'email',
+          'displayName',
+          'deviceModel',
+          'platform',
+          'appVersion',
+          'status',
+          'createdAt',
+          'lastSeenAt'
+        ])
+        && isValidEmailHash(data.emailHash)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.deviceModel is string && data.deviceModel.size() <= 120
+        && data.platform is string && data.platform in ['android', 'windows', 'web']
+        && data.appVersion is string && data.appVersion.size() <= 40
+        && data.status is string && data.status in ['active', 'banned']
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidAppBan(data) {
+      return data.keys().hasAll(['banned', 'updatedAt'])
+        && data.keys().hasOnly(['banned', 'updatedAt'])
+        && data.banned is bool
+        && data.updatedAt is timestamp;
+    }
+
     // Registered users (PII strictly isolated to owner + verified admin)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
@@ -106,6 +151,59 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Live check-ins from Android & Windows apps (PII read/list/delete STRICTLY admin-only)
+    match /app_checkins/{emailHash} {
+      allow get: if isAdmin() && isValidEmailHash(emailHash);
+      allow list: if isAdmin();
+
+      allow create: if isValidEmailHash(emailHash)
+        && isValidAppCheckin(incoming())
+        && incoming().emailHash == emailHash
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time
+        && (
+          !exists(/databases/$(database)/documents/app_bans/$(emailHash)) ||
+          get(/databases/$(database)/documents/app_bans/$(emailHash)).data.banned == false
+        );
+
+      allow update: if isValidEmailHash(emailHash)
+        && isValidAppCheckin(incoming())
+        && incoming().emailHash == emailHash
+        && (
+          (
+            isAdmin()
+            && incoming().email == existing().email
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'lastSeenAt'])
+            && incoming().lastSeenAt == request.time
+          ) ||
+          (
+            existing().status == 'active'
+            && incoming().email == existing().email
+            && incoming().status == 'active'
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'deviceModel', 'platform', 'appVersion', 'lastSeenAt'])
+            && incoming().lastSeenAt == request.time
+          )
+        );
+
+      allow delete: if isAdmin() && isValidEmailHash(emailHash);
+    }
+
+    // PII-free ban lookup (clients can ONLY get their exact 64-char SHA-256 hash; NO email/name stored)
+    match /app_bans/{emailHash} {
+      allow get: if isValidEmailHash(emailHash);
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin()
+        && isValidEmailHash(emailHash)
+        && isValidAppBan(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidEmailHash(emailHash);
     }
 
     // Admin lookup records (read-only self-check; managed via Firebase Console)

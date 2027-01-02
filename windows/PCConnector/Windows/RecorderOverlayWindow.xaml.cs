@@ -16,9 +16,16 @@ public partial class RecorderOverlayWindow : Window
     // Windows 10 2004+ (build 19041+) & Windows 11: window stays 100% visible to user on screen,
     // completely invisible inside recorded video, screenshots, and screen shares (no black box).
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+    private static readonly IntPtr HWND_BOTTOM = new(1);
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     private readonly ScreenRecorderService _recorder;
     private readonly DispatcherTimer _timer;
@@ -44,6 +51,11 @@ public partial class RecorderOverlayWindow : Window
                 PositionTopRight();
             }
             RefreshUi();
+        };
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) ApplyCaptureExclusion();
         };
 
         PositionTopRight();
@@ -128,6 +140,12 @@ public partial class RecorderOverlayWindow : Window
             RecEndBtn.Visibility = Visibility.Visible;
             RecEndBtn.Content = bn ? "■ শেষ" : "■ End";
             RecEndBtn.ToolTip = bn ? "রেকর্ডিং শেষ করে সেভ করুন" : "End and Save Recording";
+            bool singleApp = _recorder.CurrentTarget.Mode == RecordingMode.SingleWindow &&
+                             _recorder.CurrentTarget.WindowHandle != IntPtr.Zero;
+            SendBehindBtn.Visibility = singleApp ? Visibility.Visible : Visibility.Collapsed;
+            SendBehindBtn.ToolTip = bn
+                ? "মিনিমাইজ না করে এই অ্যাপটি পেছনে পাঠান (রেকর্ড লাইভ চলতে থাকবে!)"
+                : "Send recorded app behind other windows (keeps video live without minimizing)";
 
             if (paused)
             {
@@ -158,6 +176,7 @@ public partial class RecorderOverlayWindow : Window
             RecStartBtn.ToolTip = bn ? "রেকর্ডিং শুরু করুন" : "Start Recording";
             RecPauseResumeBtn.Visibility = Visibility.Collapsed;
             RecEndBtn.Visibility = Visibility.Collapsed;
+            SendBehindBtn.Visibility = Visibility.Collapsed;
         }
 
         SysAudioBtn.Background = _recorder.RecordSystemAudio
@@ -223,6 +242,19 @@ public partial class RecorderOverlayWindow : Window
     {
         _recorder.Stop();
         RefreshUi();
+    }
+
+    private void SendBehindBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var target = _recorder.CurrentTarget;
+        if (target.Mode == RecordingMode.SingleWindow && target.WindowHandle != IntPtr.Zero)
+        {
+            try
+            {
+                SetWindowPos(target.WindowHandle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            catch { }
+        }
     }
 
     private void SysAudioBtn_Click(object sender, RoutedEventArgs e)

@@ -784,23 +784,41 @@ fun ToolsScreen(
                                 }
                             }
 
+                            // Preserve all held buttons across multi-touch presses
+                            var pL2 by remember { mutableStateOf(false) }
+                            var pL1 by remember { mutableStateOf(false) }
+                            var pR1 by remember { mutableStateOf(false) }
+                            var pR2 by remember { mutableStateOf(false) }
+                            var pUp by remember { mutableStateOf(false) }
+                            var pDown by remember { mutableStateOf(false) }
+                            var pLeft by remember { mutableStateOf(false) }
+                            var pRight by remember { mutableStateOf(false) }
+                            var pA by remember { mutableStateOf(false) }
+                            var pB by remember { mutableStateOf(false) }
+                            var pX by remember { mutableStateOf(false) }
+                            var pY by remember { mutableStateOf(false) }
+                            fun pushPortrait() {
+                                client.sendGamepadState(
+                                    up = pUp, down = pDown, left = pLeft, right = pRight,
+                                    a = pA, b = pB, x = pX, y = pY,
+                                    l1 = pL1, r1 = pR1, l2 = pL2, r2 = pR2,
+                                    bindings = bindings
+                                )
+                            }
+
                             // Shoulder/Trigger hold buttons (L2/R2 default to Mouse Right / Left!)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 HoldPortraitPadButton("L2", bindingShortLabel(bindings["l2"] ?: ""), Color(0xFF06B6D4), Modifier.weight(1f)) { pressed ->
-                                    if (pressed) vibrateShort(context)
-                                    client.sendGamepadState(l2 = pressed, bindings = bindings)
+                                    if (pressed) vibrateShort(context); pL2 = pressed; pushPortrait()
                                 }
                                 HoldPortraitPadButton("L1", bindingShortLabel(bindings["l1"] ?: ""), Color(0xFF38BDF8), Modifier.weight(1f)) { pressed ->
-                                    if (pressed) vibrateShort(context)
-                                    client.sendGamepadState(l1 = pressed, bindings = bindings)
+                                    if (pressed) vibrateShort(context); pL1 = pressed; pushPortrait()
                                 }
                                 HoldPortraitPadButton("R1", bindingShortLabel(bindings["r1"] ?: ""), Color(0xFF38BDF8), Modifier.weight(1f)) { pressed ->
-                                    if (pressed) vibrateShort(context)
-                                    client.sendGamepadState(r1 = pressed, bindings = bindings)
+                                    if (pressed) vibrateShort(context); pR1 = pressed; pushPortrait()
                                 }
                                 HoldPortraitPadButton("R2", bindingShortLabel(bindings["r2"] ?: ""), Color(0xFFF43F5E), Modifier.weight(1f)) { pressed ->
-                                    if (pressed) vibrateShort(context)
-                                    client.sendGamepadState(r2 = pressed, bindings = bindings)
+                                    if (pressed) vibrateShort(context); pR2 = pressed; pushPortrait()
                                 }
                             }
 
@@ -811,35 +829,35 @@ fun ToolsScreen(
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     HoldPortraitPadButton("▲", bindingShortLabel(bindings["up"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
-                                        if (it) vibrateShort(context); client.sendGamepadState(up = it, bindings = bindings)
+                                        if (it) vibrateShort(context); pUp = it; pushPortrait()
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         HoldPortraitPadButton("◀", bindingShortLabel(bindings["left"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(left = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pLeft = it; pushPortrait()
                                         }
                                         HoldPortraitPadButton("▼", bindingShortLabel(bindings["down"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(down = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pDown = it; pushPortrait()
                                         }
                                         HoldPortraitPadButton("▶", bindingShortLabel(bindings["right"] ?: ""), Color(0xFF3B82F6), Modifier.width(54.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(right = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pRight = it; pushPortrait()
                                         }
                                     }
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         HoldPortraitPadButton("Y", bindingShortLabel(bindings["y"] ?: ""), Color(0xFFF59E0B), Modifier.width(56.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(y = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pY = it; pushPortrait()
                                         }
                                         HoldPortraitPadButton("X", bindingShortLabel(bindings["x"] ?: ""), Color(0xFF38BDF8), Modifier.width(56.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(x = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pX = it; pushPortrait()
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         HoldPortraitPadButton("A", bindingShortLabel(bindings["a"] ?: ""), Color(0xFF22C55E), Modifier.width(56.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(a = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pA = it; pushPortrait()
                                         }
                                         HoldPortraitPadButton("B", bindingShortLabel(bindings["b"] ?: ""), Color(0xFFEF4444), Modifier.width(56.dp)) {
-                                            if (it) vibrateShort(context); client.sendGamepadState(b = it, bindings = bindings)
+                                            if (it) vibrateShort(context); pB = it; pushPortrait()
                                         }
                                     }
                                 }

@@ -17,17 +17,34 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -39,9 +56,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -52,6 +77,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.pcconnector.app.core.PhoneCameraMicStreamer
 import com.pcconnector.app.ui.AccountLoginDialog
 import com.pcconnector.app.ui.AppGuides
+import com.pcconnector.app.ui.BannedAccessScreen
 import com.pcconnector.app.ui.ConnectScreen
 import com.pcconnector.app.ui.ConnectionPhase
 import com.pcconnector.app.ui.FilesScreen
@@ -346,20 +372,17 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Account Login Confirmation Modal (auto-opens on connect)
-                        if (showLoginDialog && !showWelcomeGuide && state.fullscreenMode.isEmpty()) {
+                        // Account Login Confirmation Modal (auto-opens on connect; syncs live to Admin Panel)
+                        if (showLoginDialog && !showWelcomeGuide && state.fullscreenMode.isEmpty() && !state.isBanned) {
                             AccountLoginDialog(
                                 bn = state.language == "bn",
                                 initialEmail = savedUserEmail,
                                 initialName = savedUserName,
                                 onConfirm = { email, fullName, _ ->
-                                    viewModel.store.userEmail = email
-                                    viewModel.store.userName = fullName
-                                    viewModel.store.userAccountConfirmed = true
                                     savedUserEmail = email
                                     savedUserName = fullName
                                     showLoginDialog = false
-                                    viewModel.sendNote("[User Login] $fullName <$email>")
+                                    viewModel.confirmAccount(email, fullName)
                                 },
                                 onDismiss = {
                                     loginDismissedThisSession = true
@@ -408,6 +431,94 @@ class MainActivity : ComponentActivity() {
                                 onExit = { viewModel.setFullscreenMode("") }
                             )
                         }
+
+                        // Floating animated Bubble Drop banner for incoming files from laptop
+                        val bubble = state.incomingBubble
+                        AnimatedVisibility(
+                            visible = bubble != null && !state.isBanned,
+                            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            if (bubble != null) {
+                                val bn = state.language == "bn"
+                                val accent = if (bubble.error) Color(0xFFEF4444) else if (bubble.done) Color(0xFF10B981) else Color(0xFF38BDF8)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xF5071A33), Color(0xF50B2F59))
+                                            )
+                                        )
+                                        .border(1.8.dp, accent, RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDownload,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = when {
+                                                bubble.error -> if (bn) "ফাইল রিসিভ ব্যর্থ হয়েছে" else "File receive failed"
+                                                bubble.done -> if (bn) "ল্যাপটপ থেকে ফাইল চলে এসেছে ✓" else "File received from laptop ✓"
+                                                else -> if (bn) "ল্যাপটপ থেকে ফাইল আসছে…" else "Receiving from laptop…"
+                                            },
+                                            color = accent,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = bubble.fileName,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        LinearProgressIndicator(
+                                            progress = { bubble.progress.coerceIn(0f, 1f) },
+                                            color = accent,
+                                            trackColor = Color(0x33FFFFFF),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                        )
+                                        if (bubble.destination.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = bubble.destination,
+                                                color = Color(0xFFBAE6FD),
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Full-screen Ban Lock overlay (immediately blocks app when admin bans this Gmail)
+                        if (state.isBanned) {
+                            BannedAccessScreen(
+                                bn = state.language == "bn",
+                                bannedEmail = state.bannedEmail.ifBlank { viewModel.store.userEmail },
+                                checking = state.checkingBan,
+                                onRetryCheck = { viewModel.checkBanStatus() }
+                            )
+                        }
                     }
                 }
             }
@@ -427,6 +538,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.checkBanStatus()
         viewModel.tryAutoReconnectIfNeeded()
     }
 

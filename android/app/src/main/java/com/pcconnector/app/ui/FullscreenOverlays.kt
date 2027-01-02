@@ -61,8 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -452,6 +454,8 @@ fun FullscreenGamepadOverlay(
 
     var lx by remember { mutableFloatStateOf(0f) }
     var ly by remember { mutableFloatStateOf(0f) }
+    var rx by remember { mutableFloatStateOf(0f) }
+    var ry by remember { mutableFloatStateOf(0f) }
     var btnA by remember { mutableStateOf(false) }
     var btnB by remember { mutableStateOf(false) }
     var btnX by remember { mutableStateOf(false) }
@@ -467,6 +471,21 @@ fun FullscreenGamepadOverlay(
     var btnLeft by remember { mutableStateOf(false) }
     var btnRight by remember { mutableStateOf(false) }
     var gyroEnabled by remember { mutableStateOf(false) }
+
+    // Smooth ~60Hz camera look loop driven by the Right Analog Stick (works like a real dual-stick gamepad!)
+    LaunchedEffect(Unit) {
+        while (true) {
+            val ax = rx
+            val ay = ry
+            if (hypot(ax, ay) > 0.14f) {
+                val speed = 15.0f * state.pointerSensitivity.coerceIn(0.6f, 3.0f)
+                val dx = ax * kotlin.math.abs(ax) * speed
+                val dy = ay * kotlin.math.abs(ay) * speed
+                client.sendMouseMove(dx, dy, "joystick")
+            }
+            delay(16L)
+        }
+    }
 
     fun pushState() {
         client.sendGamepadState(
@@ -716,35 +735,56 @@ fun FullscreenGamepadOverlay(
                 }
             }
 
-            // RIGHT DECK: Beveled Diamond ABXY Console Cluster with live mapped badges
-            Box(
-                modifier = Modifier
-                    .size(216.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x550B172A))
-                    .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.22f), CircleShape),
-                contentAlignment = Alignment.Center
+            // RIGHT DECK: Right Camera/Look Analog Stick + Beveled Diamond ABXY Console Cluster
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ProAnalogJoystick(
+                    topLabel = "▲",
+                    bottomLabel = "▼",
+                    leftLabel = "◀",
+                    rightLabel = "▶",
+                    sizeDp = 128.dp,
+                    onMove = { nx, ny ->
+                        rx = nx
+                        ry = ny
+                    },
+                    onRelease = {
+                        rx = 0f
+                        ry = 0f
+                    }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(204.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x550B172A))
+                        .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.22f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    ConsoleFaceButton("Y", badge("y"), Color(0xFFF59E0B), btnY) {
-                        btnY = it; if (it) vibrateGamepad(context); pushState()
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(52.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        ConsoleFaceButton("X", badge("x"), Color(0xFF38BDF8), btnX) {
-                            btnX = it; if (it) vibrateGamepad(context); pushState()
+                        ConsoleFaceButton("Y", badge("y"), Color(0xFFF59E0B), btnY) {
+                            btnY = it; if (it) vibrateGamepad(context); pushState()
                         }
-                        ConsoleFaceButton("B", badge("b"), Color(0xFFEF4444), btnB) {
-                            btnB = it; if (it) vibrateGamepad(context); pushState()
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(48.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ConsoleFaceButton("X", badge("x"), Color(0xFF38BDF8), btnX) {
+                                btnX = it; if (it) vibrateGamepad(context); pushState()
+                            }
+                            ConsoleFaceButton("B", badge("b"), Color(0xFFEF4444), btnB) {
+                                btnB = it; if (it) vibrateGamepad(context); pushState()
+                            }
                         }
-                    }
-                    ConsoleFaceButton("A", badge("a"), Color(0xFF22C55E), btnA) {
-                        btnA = it; if (it) vibrateGamepad(context); pushState()
+                        ConsoleFaceButton("A", badge("a"), Color(0xFF22C55E), btnA) {
+                            btnA = it; if (it) vibrateGamepad(context); pushState()
+                        }
                     }
                 }
             }

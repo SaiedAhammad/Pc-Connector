@@ -100,7 +100,18 @@ public partial class MainWindow : Window
             NotesList.Items.Insert(0, $"[Clipboard] {text}");
         });
         _server.OnFileTransferUpdated = (_, name, _, detail) =>
-            Dispatcher.Invoke(() => TransfersList.Items.Insert(0, $"{name} — {detail}"));
+            Dispatcher.Invoke(() =>
+            {
+                TransfersList.Items.Insert(0, $"{name} — {detail}");
+                if (detail.StartsWith("Sending to phone", StringComparison.OrdinalIgnoreCase))
+                {
+                    _bubbleOverlay.ShowSendingToast(name, done: false, _store.Settings.Language);
+                }
+                else if (detail.StartsWith("Sent to phone", StringComparison.OrdinalIgnoreCase))
+                {
+                    _bubbleOverlay.ShowSendingToast(name, done: true, _store.Settings.Language);
+                }
+            });
         _server.OnFileReceivedComplete = (fileName, fullPath) => Dispatcher.Invoke(() =>
         {
             _bubbleOverlay.ShowReceivedToast(fileName, _store.Settings.Language);
@@ -1197,6 +1208,26 @@ public partial class MainWindow : Window
     private void FbPageBtn_Click(object sender, RoutedEventArgs e) =>
         OpenUrl(CreatorAttribution.FacebookPageUrl);
 
+    private void DropZone_DragEnter(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            DropZoneBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+            DropZoneBorder.BorderThickness = new Thickness(2.5);
+            e.Effects = DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+    }
+
+    private void DropZone_DragLeave(object sender, DragEventArgs e)
+    {
+        DropZoneBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        DropZoneBorder.BorderThickness = new Thickness(1.5);
+    }
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
@@ -1205,6 +1236,8 @@ public partial class MainWindow : Window
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
+        DropZoneBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        DropZoneBorder.BorderThickness = new Thickness(1.5);
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
@@ -1213,6 +1246,7 @@ public partial class MainWindow : Window
             {
                 _ = _server.SendFileToPhoneAsync(path);
             }
+            e.Handled = true;
         }
     }
 

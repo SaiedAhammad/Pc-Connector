@@ -5,23 +5,26 @@
         MinWidth="380"
         SizeToContent="WidthAndHeight"
         WindowStyle="None"
-        AllowsTransparency="True"
-        Background="Transparent"
+        AllowsTransparency="False"
+        Background="#0F172A"
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         WindowStartupLocation="Manual">
-    <StackPanel HorizontalAlignment="Right">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" CornerRadius="14" GlassFrameThickness="0" ResizeBorderThickness="0"/>
+    </WindowChrome.WindowChrome>
+    <StackPanel HorizontalAlignment="Right" Background="#0F172A">
         <!-- Floating Live Phone Camera PiP Bubble (visible to you; excluded from desktop capture) -->
         <Border x:Name="CamBubbleBorder"
                 Visibility="Collapsed"
                 Width="216"
                 Height="152"
-                CornerRadius="14"
+                CornerRadius="12"
                 Background="#070B14"
                 BorderBrush="#38BDF8"
                 BorderThickness="2"
-                Margin="0,0,4,8"
+                Margin="6,6,6,4"
                 ClipToBounds="True"
                 HorizontalAlignment="Right"
                 MouseLeftButtonDown="DragSurface_MouseLeftButtonDown"
@@ -44,17 +47,14 @@
             </Grid>
         </Border>
 
-        <!-- Draggable Corner Control Bar (hidden inside recordings on Win 10 2004+ / Win 11) -->
-        <Border Background="#EB0F172A"
+        <!-- Draggable Corner Control Bar (non-layered window ensures WDA_EXCLUDEFROMCAPTURE hides it in recordings) -->
+        <Border Background="#0F172A"
                 BorderBrush="#334155"
                 BorderThickness="1.2"
-                CornerRadius="26"
+                CornerRadius="12"
                 Padding="10,7"
                 MouseLeftButtonDown="DragSurface_MouseLeftButtonDown"
                 Cursor="SizeAll">
-            <Border.Effect>
-                <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="3" Opacity="0.45"/>
-            </Border.Effect>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- Grip Icon + Hidden-from-capture tooltip -->
                 <TextBlock x:Name="GripIcon" Text="⋮⋮" Foreground="#64748B" FontSize="15" FontWeight="Bold"
@@ -84,9 +84,16 @@
                 <!-- Active: End & Save Button -->
                 <Button x:Name="RecEndBtn" Content="■ End" Click="RecEndBtn_Click"
                         Visibility="Collapsed"
-                        Padding="10,5" Margin="0,0,6,0" FontSize="11.5" FontWeight="Bold"
+                        Padding="10,5" Margin="0,0,5,0" FontSize="11.5" FontWeight="Bold"
                         Background="#991B1B" Foreground="White" BorderThickness="0" Cursor="Hand"
                         ToolTip="End and Save Recording"/>
+
+                <!-- Single-App Active: Send Window Behind (keeps GPU rendering live without minimizing!) -->
+                <Button x:Name="SendBehindBtn" Content="⤓" Click="SendBehindBtn_Click"
+                        Visibility="Collapsed"
+                        Width="34" Height="30" Margin="0,0,5,0" FontSize="13" FontWeight="Bold"
+                        Background="#0F766E" Foreground="White" BorderThickness="0" Cursor="Hand"
+                        ToolTip="Send recorded app behind other windows (keeps video recording live instead of minimizing)"/>
 
                 <!-- System Sound Toggle -->
                 <Button x:Name="SysAudioBtn" Content="🔊" Click="SysAudioBtn_Click"

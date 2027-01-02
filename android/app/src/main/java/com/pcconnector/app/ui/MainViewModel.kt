@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pcconnector.app.core.CloudAccessManager
 import com.pcconnector.app.core.ConnectionEvent
 import com.pcconnector.app.core.ConnectionKeepAliveService
 import com.pcconnector.app.core.ConnectorClient
@@ -16,13 +17,25 @@ import com.pcconnector.app.core.TransferItem
 import com.pcconnector.app.core.TrustedPc
 import com.pcconnector.app.core.UpdateChecker
 import com.pcconnector.app.core.UpdateInfo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
+
+data class IncomingBubbleUi(
+    val id: String,
+    val fileName: String,
+    val progress: Float,
+    val done: Boolean,
+    val error: Boolean = false,
+    val destination: String = ""
+)
 
 data class StagedFile(
     val id: String,
@@ -86,7 +99,11 @@ data class MainUiState(
     val screenStreaming: Boolean = false,
     val screenFrameBytes: ByteArray? = null,
     val fullscreenMode: String = "", // "" | "screen" | "gamepad"
-    val activeTab: Int = 0
+    val activeTab: Int = 0,
+    val isBanned: Boolean = false,
+    val checkingBan: Boolean = false,
+    val bannedEmail: String = "",
+    val incomingBubble: IncomingBubbleUi? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,10 +111,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val discovery = DiscoveryClient(application)
     val client = ConnectorClient(application, store, ::handleConnectionEvent)
 
-    // Keep reconnecting automatically until user explicitly clicks Disconnect
+    // Keep reconnecting automatically until user explicitly clicks Disconnect (or gets banned)
     private var userManuallyDisconnected = false
     private var pendingQrAutoPin: String = ""
     private var autoScanFallbackUsed = false
+    private var reconnectJob: Job? = null
+    private var banMonitorJob: Job? = null
+    private var hideBubbleJob: Job? = null
 
     private val _state = MutableStateFlow(
         MainUiState(
@@ -107,18 +127,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pointerSensitivity = store.pointerSensitivity,
             language = store.language,
             themeMode = if (store.themeMode == "system") "blue" else store.themeMode,
-            customShortcuts = store.getCustomShortcuts()
+            customShortcuts = store.getCustomShortcuts(),
+            isBanned = store.isBanned,
+            bannedEmail = if (store.isBanned) store.userEmail else ""
         )
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
-        scanNetwork(autoConnectIfTrusted = true)
+        if (!store.isBanned) {
+            scanNetwork(autoConnectIfTrusted = true)
+        }
         checkForUpdates(notifyIfFound = true)
+        startBanMonitorLoop()
+        checkBanStatus()
+    }
+
+    private fun startBanMonitorLoop() {
+        banMonitorJob?.cancel()
+        banMonitorJob = viewModelScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                if (store.userEmail.isNotBlank()) {
+                    checkBanStatus()
+                }
+            }
+        }
+    }
+
+    fun confirmAccount(email: String, fullName: String) {
+        val cleanEmail = email.trim()
+        val cleanName = fullName.trim()
+        store.userEmail = cleanEmail
+        store.userName = cleanName
+        store.userAccountConfirmed = true
+        sendNote("[User Login] $cleanName <$cleanEmail>")
+        viewModelScope.launch {
+            val res = CloudAccessManager.registerOrHeartbeat(cleanEmail, cleanName)
+            if (res.banned) {
+                applyBanLock(cleanEmail)
+            } else if (store.isBanned) {
+                clearBanLock()
+            }
+        }
+    }
+
+    fun checkBanStatus() {
+        val email = store.userEmail.trim()
+        if (email.isBlank() || _state.value.checkingBan) return
+        _state.update { it.copy(checkingBan = true) }
+        viewModelScope.launch {
+            val banned = CloudAccessManager.checkIsBanned(email)
+            _state.update { it.copy(checkingBan = false) }
+            if (banned) {
+                applyBanLock(email)
+            } else if (store.isBanned || _state.value.isBanned) {
+                clearBanLock()
+            } else if (store.userAccountConfirmed) {
+                CloudAccessManager.registerOrHeartbeat(email, store.userName)
+            }
+        }
+    }
+
+    private fun applyBanLock(email: String) {
+        store.isBanned = true
+        userManuallyDisconnected = true
+        reconnectJob?.cancel()
+        ConnectionKeepAliveService.stop(getApplication())
+        client.disconnect(silent = true)
+        _state.update {
+            it.copy(
+                isBanned = true,
+                bannedEmail = email,
+                phase = ConnectionPhase.DISCONNECTED,
+                audioStreaming = false,
+                screenStreaming = false,
+                screenFrameBytes = null,
+                fullscreenMode = ""
+            )
+        }
+    }
+
+    private fun clearBanLock() {
+        store.isBanned = false
+        userManuallyDisconnected = false
+        _state.update { it.copy(isBanned = false, bannedEmail = "") }
+        if (store.getTrustedPcs().isNotEmpty()) {
+            scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = true)
+        }
+    }
+
+    private fun scheduleReconnectBackoff() {
+        if (userManuallyDisconnected || store.isBanned) return
+        if (store.getTrustedPcs().isEmpty()) return
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = viewModelScope.launch {
+            val delaysMs = longArrayOf(4_000L, 8_000L, 15_000L, 30_000L)
+            var attempt = 0
+            while (isActive && !userManuallyDisconnected && !store.isBanned &&
+                _state.value.phase == ConnectionPhase.DISCONNECTED
+            ) {
+                val waitMs = delaysMs[attempt.coerceAtMost(delaysMs.lastIndex)]
+                delay(waitMs)
+                if (userManuallyDisconnected || store.isBanned || _state.value.phase != ConnectionPhase.DISCONNECTED) {
+                    break
+                }
+                scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = attempt == 0)
+                attempt++
+            }
+        }
     }
 
     fun tryAutoReconnectIfNeeded() {
-        if (userManuallyDisconnected) return
+        if (userManuallyDisconnected || store.isBanned) return
         if (_state.value.phase != ConnectionPhase.DISCONNECTED) return
         if (store.getTrustedPcs().isEmpty()) return
         // Always scan LAN first so DHCP IP changes (phone hotspot / Wi-Fi) are picked up immediately!
@@ -318,6 +439,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() {
         userManuallyDisconnected = true
+        reconnectJob?.cancel()
         pendingQrAutoPin = ""
         ConnectionKeepAliveService.stop(getApplication())
         client.disconnect(silent = false)
@@ -558,6 +680,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = "Connected"
                     )
                 }
+                reconnectJob?.cancel()
                 ConnectionKeepAliveService.start(
                     getApplication(),
                     event.pcName,
@@ -568,6 +691,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ConnectionEvent.Rejected -> {
+                reconnectJob?.cancel()
                 ConnectionKeepAliveService.stop(getApplication())
                 _state.update {
                     it.copy(
@@ -583,7 +707,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ConnectionEvent.Disconnected -> {
-                ConnectionKeepAliveService.stop(getApplication())
                 val rawMsg = event.message
                 val isUnreachable = rawMsg.contains("EHOSTUNREACH", ignoreCase = true) ||
                     rawMsg.contains("No route to host", ignoreCase = true) ||
@@ -595,8 +718,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val bn = _state.value.language == "bn"
                 val friendlyError = when {
                     rawMsg == "Disconnected" -> ""
-                    isUnreachable && bn -> "ল্যাপটপের সাথে সংযোগ পাওয়া যায়নি (IP বদলাতে পারে)। নতুন করে স্ক্যান করা হচ্ছে…"
-                    isUnreachable -> "Could not reach laptop (its Wi-Fi/Hotspot IP may have changed). Scanning for the new IP…"
+                    isUnreachable && bn -> "ল্যাপটপের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। স্বয়ংক্রিয়ভাবে আবার যুক্ত হওয়ার চেষ্টা চলছে…"
+                    isUnreachable -> "Connection dropped. Automatically reconnecting in the background…"
                     else -> rawMsg
                 }
 
@@ -613,10 +736,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                // Automatically scan LAN once to recover if hotspot/Wi-Fi assigned the laptop a new IP!
-                if (isUnreachable && !userManuallyDisconnected && !autoScanFallbackUsed && store.getTrustedPcs().isNotEmpty()) {
-                    autoScanFallbackUsed = true
-                    scanNetwork(autoConnectIfTrusted = true, fallbackToLastTrustedIp = false)
+                // Only stop keep-alive service on explicit manual disconnect or ban!
+                if (userManuallyDisconnected || store.isBanned) {
+                    ConnectionKeepAliveService.stop(getApplication())
+                } else {
+                    scheduleReconnectBackoff()
                 }
             }
 
@@ -698,10 +822,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is ConnectionEvent.ScreenFrameReceived -> {
                 _state.update { it.copy(screenFrameBytes = event.jpegBytes) }
             }
+
+            is ConnectionEvent.IncomingFileBubble -> {
+                hideBubbleJob?.cancel()
+                _state.update {
+                    it.copy(
+                        incomingBubble = IncomingBubbleUi(
+                            id = event.id,
+                            fileName = event.fileName,
+                            progress = event.progress,
+                            done = event.done,
+                            error = event.error,
+                            destination = event.destination
+                        )
+                    )
+                }
+                if (event.done) {
+                    hideBubbleJob = viewModelScope.launch {
+                        delay(3200L)
+                        _state.update { st ->
+                            if (st.incomingBubble?.id == event.id) st.copy(incomingBubble = null) else st
+                        }
+                    }
+                }
+            }
         }
     }
 
     override fun onCleared() {
+        reconnectJob?.cancel()
+        banMonitorJob?.cancel()
+        hideBubbleJob?.cancel()
         ConnectionKeepAliveService.stop(getApplication())
         client.disconnect(silent = true)
         super.onCleared()

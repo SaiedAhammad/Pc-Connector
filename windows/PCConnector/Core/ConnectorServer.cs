@@ -831,12 +831,13 @@ public sealed class ConnectorServer : IDisposable
                 sha = Convert.ToHexString(hash).ToLowerInvariant();
             }
 
+            string mimeType = GetMimeType(filePath);
             await WriteJsonLockedAsync(ssl, Protocol.TypeFileOffer, new
             {
                 transferId,
                 fileName = fi.Name,
                 size = fi.Length,
-                mimeType = "application/octet-stream",
+                mimeType,
                 sha256 = sha,
                 origin = "pc_send"
             }, CancellationToken.None);
@@ -986,6 +987,44 @@ public sealed class ConnectorServer : IDisposable
         int i = 1;
         while (File.Exists(Path.Combine(dir, $"{name} ({i}){ext}"))) i++;
         return Path.Combine(dir, $"{name} ({i}){ext}");
+    }
+
+    private static string GetMimeType(string filePath)
+    {
+        return Path.GetExtension(filePath).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" or ".jpe" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".gif" => "image/gif",
+            ".bmp" => "image/bmp",
+            ".heic" => "image/heic",
+            ".heif" => "image/heif",
+            ".svg" => "image/svg+xml",
+            ".mp4" or ".m4v" => "video/mp4",
+            ".mkv" => "video/x-matroska",
+            ".mov" => "video/quicktime",
+            ".avi" => "video/x-msvideo",
+            ".webm" => "video/webm",
+            ".3gp" => "video/3gpp",
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".m4a" => "audio/mp4",
+            ".ogg" => "audio/ogg",
+            ".flac" => "audio/flac",
+            ".pdf" => "application/pdf",
+            ".zip" => "application/zip",
+            ".apk" => "application/vnd.android.package-archive",
+            ".txt" or ".log" => "text/plain",
+            ".json" => "application/json",
+            ".doc" => "application/msword",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xls" => "application/vnd.ms-excel",
+            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".ppt" => "application/vnd.ms-powerpoint",
+            ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            _ => "application/octet-stream"
+        };
     }
 
     private static string GeneratePin()

@@ -225,6 +225,8 @@
     import {
       getAuth,
       GoogleAuthProvider,
+      browserSessionPersistence,
+      setPersistence,
       onAuthStateChanged,
       signInWithPopup,
       signOut
@@ -233,10 +235,10 @@
       getFirestore,
       collection,
       query,
-      orderBy,
       limit,
       onSnapshot,
       doc,
+      setDoc,
       updateDoc,
       deleteDoc,
       serverTimestamp
@@ -244,7 +246,7 @@
 
     const ADMIN_HASH = "87ad5e844e35a3c514212fb58606396bc0a3264ce074eca5220b953fa4df1fe4";
     async function sha256Hex(text) {
-      const data = new TextEncoder().encode(text);
+      const data = new TextEncoder().encode(String(text || "").trim().toLowerCase());
       const buf = await crypto.subtle.digest("SHA-256", data);
       return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
     }
@@ -260,6 +262,7 @@
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
+    setPersistence(auth, browserSessionPersistence).catch(() => {});
     const db = getFirestore(app, DATABASE_ID);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
@@ -276,13 +279,57 @@
     const usersBody = el("usersBody");
     const searchInput = el("searchInput");
 
-    let unsub = null;
+    let unsubCheckins = null;
+    let unsubUsers = null;
+    let checkinDocs = [];
+    let webUserDocs = [];
     let allUsers = [];
     let wasDenied = false;
+
+    function stopListeners() {
+      if (unsubCheckins) { unsubCheckins(); unsubCheckins = null; }
+      if (unsubUsers) { unsubUsers(); unsubUsers = null; }
+    }
 
     function showOnly(target) {
       [loadingBox, loginBox, deniedBox, panelBox].forEach((b) => b.classList.add("hidden"));
       target.classList.remove("hidden");
+    }
+
+    function tsMillis(v) {
+      if (!v) return 0;
+      if (typeof v.toMillis === "function") return v.toMillis();
+      if (typeof v.seconds === "number") return v.seconds * 1000;
+      return 0;
+    }
+
+    function mergeAllUsers() {
+      const map = new Map();
+      for (const u of webUserDocs) {
+        const key = String(u.email || u.id).trim().toLowerCase();
+        map.set(key, { ...u, _col: "users", _emailHash: null });
+      }
+      for (const c of checkinDocs) {
+        const key = String(c.email || c.id).trim().toLowerCase();
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, { ...c, _col: "app_checkins", _emailHash: c.id });
+        } else {
+          // Prefer whichever record is newer, and always preserve banned status if either is banned!
+          const isBanned = prev.status === "banned" || c.status === "banned";
+          const pick = tsMillis(c.lastSeenAt) >= tsMillis(prev.lastSeenAt) ? c : prev;
+          map.set(key, {
+            ...prev,
+            ...pick,
+            status: isBanned ? "banned" : "active",
+            _col: c.id ? "app_checkins" : prev._col,
+            _emailHash: c.id,
+            _userDocId: prev._col === "users" ? prev.id : null
+          });
+        }
+      }
+      allUsers = Array.from(map.values()).sort((a, b) => tsMillis(b.lastSeenAt) - tsMillis(a.lastSeenAt));
+      renderUsers();
     }
 
     function renderUsers() {
@@ -329,7 +376,7 @@
 
         const tdDevice = document.createElement("td");
         tdDevice.style.color = "#cbd5e1";
-        tdDevice.textContent = u.deviceModel || "—";
+        tdDevice.textContent = u.appVersion ? `${u.deviceModel || "—"} (v${u.appVersion})` : (u.deviceModel || "—");
         tr.appendChild(tdDevice);
 
         const tdPlat = document.createElement("td");
@@ -353,11 +400,33 @@
         toggleBtn.textContent = u.status === "banned" ? "চালু করুন" : "ব্যান";
         toggleBtn.onclick = async () => {
           panelError.classList.add("hidden");
+          const nextStatus = u.status === "banned" ? "active" : "banned";
+          const isBanned = nextStatus === "banned";
           try {
-            await updateDoc(doc(db, "users", u.id), {
-              status: u.status === "banned" ? "active" : "banned",
-              lastSeenAt: serverTimestamp()
-            });
+            const hash = u._emailHash || (u.email ? await sha256Hex(u.email) : null);
+            if (hash) {
+              await setDoc(doc(db, "app_bans", hash), {
+                banned: isBanned,
+                updatedAt: serverTimestamp()
+              });
+            }
+            if (u._col === "app_checkins" && u.id) {
+              await updateDoc(doc(db, "app_checkins", u.id), {
+                status: nextStatus,
+                lastSeenAt: serverTimestamp()
+              });
+            }
+            if (u._userDocId) {
+              await updateDoc(doc(db, "users", u._userDocId), {
+                status: nextStatus,
+                lastSeenAt: serverTimestamp()
+              });
+            } else if (u._col === "users" && u.id) {
+              await updateDoc(doc(db, "users", u.id), {
+                status: nextStatus,
+                lastSeenAt: serverTimestamp()
+              });
+            }
           } catch (err) {
             panelError.textContent = "আপডেট করা যায়নি: " + (err?.message || err);
             panelError.classList.remove("hidden");
@@ -372,7 +441,18 @@
         delBtn.onclick = async () => {
           panelError.classList.add("hidden");
           try {
-            await deleteDoc(doc(db, "users", u.id));
+            if (u._col === "app_checkins" && u.id) {
+              await deleteDoc(doc(db, "app_checkins", u.id));
+            }
+            if (u._userDocId) {
+              await deleteDoc(doc(db, "users", u._userDocId));
+            } else if (u._col === "users" && u.id) {
+              await deleteDoc(doc(db, "users", u.id));
+            }
+            const hash = u._emailHash || (u.email ? await sha256Hex(u.email) : null);
+            if (hash && u.status !== "banned") {
+              await deleteDoc(doc(db, "app_bans", hash)).catch(() => {});
+            }
           } catch (err) {
             panelError.textContent = "মুছা যায়নি: " + (err?.message || err);
             panelError.classList.remove("hidden");
@@ -392,6 +472,7 @@
       authError.classList.add("hidden");
       domainHint.classList.add("hidden");
       try {
+        await setPersistence(auth, browserSessionPersistence);
         await signInWithPopup(auth, provider);
       } catch (err) {
         const msg = String(err?.code || err?.message || "লগইন ব্যর্থ হয়েছে");
@@ -411,12 +492,12 @@
     };
     logoutBtn.onclick = async () => {
       wasDenied = false;
-      if (unsub) { unsub(); unsub = null; }
+      stopListeners();
       await signOut(auth);
     };
 
     onAuthStateChanged(auth, async (user) => {
-      if (unsub) { unsub(); unsub = null; }
+      stopListeners();
       if (!user) {
         logoutBtn.classList.add("hidden");
         showOnly(wasDenied ? deniedBox : loginBox);
@@ -440,16 +521,29 @@
 
       wasDenied = false;
       logoutBtn.classList.remove("hidden");
-      el("ownerBadge").textContent = "অ্যাডমিন সক্রিয়";
+      el("ownerBadge").textContent = `লাইভ অ্যাডমিন (${email})`;
       showOnly(panelBox);
       panelError.classList.add("hidden");
 
-      const q = query(collection(db, "users"), orderBy("lastSeenAt", "desc"), limit(200));
-      unsub = onSnapshot(
-        q,
+      const qCheckins = query(collection(db, "app_checkins"), limit(200));
+      unsubCheckins = onSnapshot(
+        qCheckins,
         (snap) => {
-          allUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          renderUsers();
+          checkinDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          mergeAllUsers();
+        },
+        (err) => {
+          panelError.textContent = "অ্যাপ লিস্ট লোড ত্রুটি: " + (err?.message || err);
+          panelError.classList.remove("hidden");
+        }
+      );
+
+      const qUsers = query(collection(db, "users"), limit(200));
+      unsubUsers = onSnapshot(
+        qUsers,
+        (snap) => {
+          webUserDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          mergeAllUsers();
         },
         (err) => {
           panelError.textContent = "ডেটা লোড ত্রুটি: " + (err?.message || err);

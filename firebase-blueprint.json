@@ -76,12 +76,102 @@
         }
       },
       "required": ["email", "grantedAt"]
+    },
+    "AppCheckin": {
+      "title": "AppCheckin",
+      "description": "Live user registration/heartbeat written directly from PC Connector Android/Windows app when a user confirms their Gmail and name. Strictly readable/listable ONLY by the verified admin.",
+      "type": "object",
+      "properties": {
+        "emailHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of lowercased Gmail address."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "User Gmail address confirmed in the app."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full name confirmed by the user."
+        },
+        "deviceModel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Device model or PC hostname."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["android", "windows", "web"],
+          "description": "Client platform."
+        },
+        "appVersion": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Installed app version string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "banned"],
+          "description": "Access status controlled strictly by admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "emailHash",
+        "email",
+        "displayName",
+        "deviceModel",
+        "platform",
+        "appVersion",
+        "status",
+        "createdAt",
+        "lastSeenAt"
+      ]
+    },
+    "AppBan": {
+      "title": "AppBan",
+      "description": "PII-free ban status document keyed by SHA-256 hash of email so client apps can check if they are banned without exposing any user email/name/device.",
+      "type": "object",
+      "properties": {
+        "banned": {
+          "type": "boolean",
+          "description": "Whether this hashed email is banned from using PC Connector."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["banned", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/AppUser" },
-      "description": "Registered PC Connector user accounts. PII (email, displayName) is strictly isolated to the owning user and the verified admin (saiedahammad14@gmail.com)."
+      "description": "Registered PC Connector user accounts verified with Google Sign-In. PII (email, displayName) is strictly isolated to the owning user and the verified admin (saiedahammad14@gmail.com)."
+    },
+    "/app_checkins/{emailHash}": {
+      "schema": { "$ref": "#/entities/AppCheckin" },
+      "description": "Live user registrations from the Android/Windows app. get/list/delete are strictly admin-only so zero PII leaks."
+    },
+    "/app_bans/{emailHash}": {
+      "schema": { "$ref": "#/entities/AppBan" },
+      "description": "PII-free ban status lookup by SHA-256 email hash. Client apps can only get their exact hash; only verified admin can list/write/delete."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
